@@ -1,0 +1,32 @@
+name = "robinhood-chain-builder-alpha"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+routes = [
+  { pattern = "scan.369aether.net", custom_domain = true }
+]
+
+[vars]
+PAYMENT_RECEIVER = "0x2A238308633acEcDd8e4A8a8A64B802247C45321"
+PAYMENT_CONFIRMATIONS = "2"
+PAYMENT_QUOTE_TTL_SECONDS = "900"
+LAUNCH_GATE_PRICE_USD_CENTS = "2900"
+# The Worker converts this USD price to exact native ETH wei at invoice creation and freezes it for 15 minutes.
+# A new D1 binding will be added only after a separate new database is created and verified.
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "404-page"
+run_worker_first = true
+html_handling = "none"
+
+[[d1_databases]]
+binding = "PAYMENTS"
+database_name = "robinhood-chain-builder-alpha-ledger"
+database_id = "c72a4a38-d91f-45e9-9104-c54680118f98"
+
+# Optional AI values are intentionally absent until an exact provider/model is chosen.
+# Store AI_REVIEW_API_KEY with `wrangler secret put AI_REVIEW_API_KEY`; never put it here.

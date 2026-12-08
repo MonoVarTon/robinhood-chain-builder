@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /operator
+Disallow: /checkout
+
+Sitemap: https://scan.369aether.net/sitemap.xml

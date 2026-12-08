@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#f4f1ea"><title>Privacy &amp; data handling — Robinhood Chain Builder</title><link rel="stylesheet" href="/styles.css"></head>
+<body><div class="shell">
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">369</span><span><span>Robinhood Chain Builder</span><span class="brand-sub">Privacy / public beta</span></span></a></header>
+  <main>
+    <section class="page-hero"><p class="eyebrow">PUBLIC BETA / DATA HANDLING</p><h1>Privacy &amp; <em>data handling.</em></h1><p class="lede">What the scan processes, what this project stores and which third-party services may receive requests.</p></section>
+    <section class="material-sheet privacy-copy">
+      <h2>What is processed</h2><p>A scan sends a public contract address and selected network to this Worker. It queries the selected public Robinhood Chain RPC and returns read-only evidence. If you choose the paid report, the page can connect to a compatible browser wallet and request one exact transaction on Robinhood Chain mainnet. The wallet shows the transaction and requires your approval; this application never receives a seed phrase or private key.</p>
+      <h2>What this project stores</h2><p>The Worker stores the generated full report and payment/invoice records in its Cloudflare D1 ledger so a confirmed payment can unlock the requested report and support payment reconciliation. The free response exposes only a limited summary. The project does not request your name, email or social profile. Cloudflare platform quotas and public RPC provider limits apply to service availability.</p>
+      <h2>Optional AI interpretation</h2><p>AI interpretation is inactive until an HTTPS provider, exact model and API key are configured by the project operator. When enabled, the provider receives the network, snapshot block and a small set of evidence IDs, labels, statuses, methods and explanations. It does not receive the contract address, raw bytecode, raw storage values or user contact data. The AI may explain cited observations; it cannot inspect unobserved code or replace deterministic evidence. Provider retention and terms must be reviewed before enabling it.</p>
+      <h2>Fonts and browser requests</h2><p>The interface may request font styles and font files from Google Fonts to render its chosen typography. Those font requests are separate from the scan API and do not include a contract address or report. If the font service is unavailable, the browser uses local fallback fonts.</p>
+      <h2>Infrastructure logs</h2><p>Cloudflare and the public RPC provider may process request metadata under their own service terms and settings. This project does not control or promise deletion of provider-level security or operational logs.</p>
+      <h2>Scope</h2><p>This is an independent technical beta, not affiliated with or endorsed by Robinhood. Its output is automated evidence—not a security audit, financial advice or safety guarantee.</p>
+      <p><a href="/">Return to scan</a></p>
+    </section>
+  </main>
+  <footer class="footer"><span>Independent project · bounded read-only evidence.</span><nav><a href="/">Back to scanner</a></nav></footer>
+</div></body></html>

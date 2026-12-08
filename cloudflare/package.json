@@ -1,0 +1,22 @@
+{
+  "name": "robinhood-chain-builder-cloudflare-alpha",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:assets": "node scripts/build-assets.mjs",
+    "typecheck": "node ../node_modules/typescript/bin/tsc --noEmit",
+    "dev": "wrangler dev",
+    "test": "node ../node_modules/tsx/dist/cli.mjs --test tests/worker.test.ts tests/ai-review.test.ts tests/deep-analysis.test.ts tests/payment-security.test.ts tests/holder-entitlement.test.ts"
+  },
+  "dependencies": {
+    "@metamask/connect-evm": "^2.1.1",
+    "@walletconnect/ethereum-provider": "2.26.1",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "wrangler": "4.50.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
+  }
+}

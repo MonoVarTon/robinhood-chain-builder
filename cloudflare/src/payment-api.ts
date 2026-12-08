@@ -1,0 +1,153 @@
+import { verifyDiscountProof } from './holder-entitlement.js';
+
+export type D1Statement = {
+  bind(...values: unknown[]): D1Statement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<{ success: boolean }>;
+};
+export type D1Database = { prepare(query: string): D1Statement };
+
+export type PaymentEnv = {
+  PAYMENTS?: D1Database;
+  LAUNCH_GATE_PRICE_USD_CENTS?: string;
+  PAYMENT_RECEIVER?: string;
+  PAYMENT_CONFIRMATIONS?: string;
+  PAYMENT_QUOTE_TTL_SECONDS?: string;
+  ROBINHOOD_MAINNET_RPC?: string;
+  PAYMENT_OPERATOR_KEY?: string;
+};
+
+const CHAIN_ID = 4663;
+const DEFAULT_RPC = 'https://rpc.mainnet.chain.robinhood.com';
+const DEFAULT_RECEIVER = '0x2A238308633acEcDd8e4A8a8A64B802247C45321';
+const PRODUCT = 'launch-gate-report';
+export type PaymentAsset = 'ETH' | 'USDG';
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const ASSETS: Record<PaymentAsset, { decimals: number; tokenContract?: string }> = {
+  ETH: { decimals: 18 },
+  USDG: { decimals: 6, tokenContract: '0x5fc5360d0400a0fd4f2af552add042d716f1d168' },
+};
+export function paymentAssetConfig(asset: unknown): { decimals: number; tokenContract?: string } | undefined { return typeof asset === 'string' && Object.hasOwn(ASSETS, asset) ? ASSETS[asset as PaymentAsset] : undefined; }
+export function invoiceTransactionConflict(invoiceTxHash: unknown, submittedTxHash: string): boolean { return typeof invoiceTxHash === 'string' && invoiceTxHash.length > 0 && invoiceTxHash.toLowerCase() !== submittedTxHash.toLowerCase(); }
+const HEX_HASH = /^0x[0-9a-fA-F]{64}$/;
+const HEX_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const SCAN_ID = /^scan_[0-9a-f-]{36}$/i;
+
+function json(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }); }
+function failClosed(env: PaymentEnv): Response | undefined { return env.PAYMENTS ? undefined : json({ error: 'On-chain payment is not enabled: durable ledger is unavailable.' }, 503); }
+async function hashToken(token: string): Promise<string> { const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)); return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join(''); }
+async function constantTimeEqual(a: string, b: string): Promise<boolean> { const enc = new TextEncoder(); const [da, db] = await Promise.all([crypto.subtle.digest('SHA-256', enc.encode(a)), crypto.subtle.digest('SHA-256', enc.encode(b))]); const va = new Uint8Array(da); const vb = new Uint8Array(db); let diff = 0; for (let i = 0; i < va.length; i += 1) diff |= va[i]! ^ vb[i]!; return diff === 0; }
+function receiver(env: PaymentEnv): string { return (env.PAYMENT_RECEIVER ?? DEFAULT_RECEIVER).toLowerCase(); }
+function ttlMs(env: PaymentEnv): number { const seconds = Number(env.PAYMENT_QUOTE_TTL_SECONDS ?? '900'); return Number.isInteger(seconds) && seconds >= 60 && seconds <= 900 ? seconds * 1000 : 900000; }
+function confirmationsRequired(env: PaymentEnv): number { const value = Number(env.PAYMENT_CONFIRMATIONS ?? '2'); return Number.isInteger(value) && value >= 1 && value <= 100 ? value : 2; }
+async function rpc(env: PaymentEnv, method: string, params: unknown[]): Promise<any> { const response = await fetch(env.ROBINHOOD_MAINNET_RPC ?? DEFAULT_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(8000) }); if (!response.ok) throw new Error('Robinhood Chain RPC unavailable'); const payload = await response.json() as { result?: any; error?: unknown }; if (payload.error || payload.result === undefined) throw new Error('Robinhood Chain RPC returned an invalid response'); return payload.result; }
+export function calculateAmountWeiFromUsdCents(priceMicros: bigint, usdCents: bigint): bigint { if (priceMicros <= 0n || usdCents <= 0n) throw new Error('Price and USD cents must be positive.'); const numerator = usdCents * 10n ** 22n; return (numerator + priceMicros - 1n) / priceMicros; }
+async function quoteAmountWei(env: PaymentEnv, usdCents = BigInt(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900')): Promise<{ amountWei: string; priceUsd: number }> { const response = await fetch('https://api.coinbase.com/v2/prices/ETH-USD/spot', { signal: AbortSignal.timeout(8000) }); if (!response.ok) throw new Error('ETH/USD quote unavailable'); const payload = await response.json() as { data?: { amount?: string } }; const priceUsd = Number(payload.data?.amount); if (!Number.isFinite(priceUsd) || priceUsd <= 0) throw new Error('ETH/USD quote invalid'); const priceMicros = BigInt(priceUsd.toFixed(6).replace('.', '')); const amountWei = calculateAmountWeiFromUsdCents(priceMicros, usdCents); if (amountWei <= 0n) throw new Error('Calculated ETH amount is invalid'); return { amountWei: amountWei.toString(), priceUsd }; }
+export function calculateTokenAmountFromUsdCents(usdCents: bigint, decimals: number): bigint { if (usdCents <= 0n || decimals < 2 || decimals > 30) throw new Error('Invalid token quote configuration.'); return usdCents * 10n ** BigInt(decimals - 2); }
+function assetFromInput(value: unknown): PaymentAsset { if (value === undefined || value === null || value === '') return 'ETH'; if (value !== 'ETH' && value !== 'USDG') throw new Error('Unsupported payment asset.'); return value; }
+async function authorized(request: Request, tokenHash: string): Promise<boolean> { const header = request.headers.get('authorization') ?? ''; if (!header.startsWith('Bearer ') || header.length > 7 + 200) return false; return (await hashToken(header.slice(7))) === tokenHash; }
+
+export async function saveReport(env: PaymentEnv, scanId: string, report: { network: string; contract: string; snapshotBlock: string }, jsonReport: string, markdownReport: string, reportHash: string): Promise<void> { if (!env.PAYMENTS) return; if (jsonReport.length > 120000 || markdownReport.length > 120000) throw new Error('Report exceeds durable storage bound.'); await env.PAYMENTS.prepare('INSERT OR REPLACE INTO reports (scan_id, report_hash, network, contract, snapshot_block, json_report, markdown_report, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(scanId, reportHash, report.network, report.contract, report.snapshotBlock, jsonReport, markdownReport, new Date().toISOString()).run(); const staleCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(); await env.PAYMENTS.prepare('DELETE FROM reports WHERE created_at < ? AND scan_id NOT IN (SELECT scan_id FROM invoices)').bind(staleCutoff).run().catch(() => {}); }
+
+export async function createInvoice(request: Request, env: PaymentEnv): Promise<Response> {
+  const disabled = failClosed(env); if (disabled) return disabled;
+  const idempotencyKey = request.headers.get('idempotency-key')?.trim(); if (!idempotencyKey || idempotencyKey.length < 16 || idempotencyKey.length > 200) return json({ error: 'A valid Idempotency-Key header is required.' }, 400);
+  const raw = await request.text(); if (raw.length > 4096) return json({ error: 'Request body is too large.' }, 413); const body = await (async () => { try { return JSON.parse(raw) as { scanId?: unknown; asset?: unknown; benefit?: unknown; holderProof?: unknown }; } catch { return null; } })(); if (!body || typeof body.scanId !== 'string' || !SCAN_ID.test(body.scanId)) return json({ error: 'A valid scanId is required.' }, 400);
+  let asset: PaymentAsset; try { asset = assetFromInput(body.asset); } catch { return json({ error: 'Supported assets are ETH and USDG.' }, 400); }
+  const benefit = body.benefit === undefined ? 'none' : body.benefit;
+  if (benefit !== 'none' && benefit !== 'holder_discount') return json({ error: 'Unsupported holder benefit. Benefits cannot be combined.' }, 400);
+  if (benefit === 'none' && body.holderProof !== undefined) return json({ error: 'A holder proof must be paired with exactly one supported benefit.' }, 400);
+  if (benefit === 'holder_discount' && typeof body.holderProof !== 'string') return json({ error: 'Verify wallet ownership and current 369 balance before applying the holder discount.' }, 403);
+  const idempotencyHash = await hashToken(idempotencyKey);
+  const existing = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, benefit_type, benefit_wallet FROM invoices WHERE idempotency_key_hash = ?').bind(idempotencyHash).first<any>();
+  if (existing) {
+    if (existing.scan_id !== body.scanId || existing.asset !== asset || (existing.benefit_type ?? 'none') !== benefit) return json({ error: 'Idempotency-Key is already bound to a different invoice payload.' }, 409);
+    const replayAssetConfig = ASSETS[existing.asset as PaymentAsset] ?? ASSETS.ETH;
+    const baseCents = Number(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900');
+    return json({
+      invoiceId: existing.invoice_id,
+      scanId: existing.scan_id,
+      product: existing.product,
+      network: 'mainnet',
+      chainId: Number(existing.chain_id),
+      asset: existing.asset,
+      tokenContract: existing.token_contract ?? replayAssetConfig.tokenContract,
+      tokenDecimals: replayAssetConfig.decimals,
+      recipient: existing.recipient,
+      amountWei: existing.amount_wei,
+      amountUnits: existing.amount_wei,
+      quotedUsdCents: Number(existing.quoted_usd_cents),
+      basePriceUsdCents: Number.isInteger(baseCents) && baseCents > 0 ? baseCents : 2900,
+      benefit: existing.benefit_type ?? 'none',
+      discountPercent: (existing.benefit_type ?? 'none') === 'holder_discount' ? 20 : 0,
+      holderWallet: existing.benefit_wallet ?? undefined,
+      createdAt: existing.created_at,
+      expiresAt: existing.expires_at,
+      status: existing.status,
+      fulfillmentStatus: existing.fulfillment_status,
+      idempotentReplay: true,
+    }, 200);
+  }
+  let holderWallet: string | null = null;
+  if (benefit === 'holder_discount') {
+    try { holderWallet = (await verifyDiscountProof(env, body.holderProof as string))?.wallet ?? null; }
+    catch { return json({ error: 'Current 369 balance could not be verified on Robinhood Chain mainnet.' }, 502); }
+    if (!holderWallet) return json({ error: 'Holder proof expired or current balance is below 3,333,333 369. Verify the wallet again.' }, 403);
+  }
+  const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash FROM reports WHERE scan_id = ?').bind(body.scanId).first<any>(); if (!report) return json({ error: 'Scan report was not found or has expired.' }, 404);
+  const now = new Date(); const expires = new Date(now.getTime() + ttlMs(env)); const configuredCents = BigInt(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900'); const quotedCents = benefit === 'holder_discount' ? (configuredCents * 80n + 50n) / 100n : configuredCents; const assetConfig = ASSETS[asset]; const quote = asset === 'ETH' ? await quoteAmountWei(env, quotedCents) : { amountWei: calculateTokenAmountFromUsdCents(quotedCents, assetConfig.decimals).toString(), priceUsd: 1 }; const invoiceId = `lg_${crypto.randomUUID()}`; const accessToken = crypto.randomUUID();
+  await env.PAYMENTS!.prepare(`INSERT INTO invoices (invoice_id, scan_id, report_hash, idempotency_key_hash, access_token_hash, product, chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, fulfillment_status, updated_at, benefit_type, benefit_wallet) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', 'awaiting_payment', ?, ?, ?)`).bind(invoiceId, body.scanId, report.report_hash, idempotencyHash, await hashToken(accessToken), PRODUCT, CHAIN_ID, asset, assetConfig.tokenContract ?? null, receiver(env), quote.amountWei, Number(quotedCents), now.toISOString(), expires.toISOString(), now.toISOString(), benefit, holderWallet).run();
+  return json({ invoiceId, scanId: body.scanId, product: PRODUCT, network: 'mainnet', chainId: CHAIN_ID, asset, tokenContract: assetConfig.tokenContract, tokenDecimals: assetConfig.decimals, recipient: receiver(env), amountWei: quote.amountWei, amountUnits: quote.amountWei, quotedUsdCents: Number(quotedCents), basePriceUsdCents: Number(configuredCents), benefit, discountPercent: benefit === 'holder_discount' ? 20 : 0, holderWallet: holderWallet ?? undefined, quotePriceUsd: quote.priceUsd, createdAt: now.toISOString(), expiresAt: expires.toISOString(), accessToken }, 201);
+}
+
+export async function getInvoice(request: Request, env: PaymentEnv, invoiceId: string): Promise<Response> { const disabled = failClosed(env); if (disabled) return disabled; const invoice = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, fulfilled_at, reconciled_at FROM invoices WHERE invoice_id = ?').bind(invoiceId).first<any>(); if (!invoice || !(await authorized(request, String((await env.PAYMENTS!.prepare('SELECT access_token_hash FROM invoices WHERE invoice_id = ?').bind(invoiceId).first<any>())?.access_token_hash ?? '')))) return json({ error: 'Invoice not found or authorization failed.' }, 404); return json(invoice); }
+
+export async function verifyPayment(request: Request, env: PaymentEnv): Promise<Response> {
+  const disabled = failClosed(env); if (disabled) return disabled; const raw = await request.text(); if (raw.length > 4096) return json({ error: 'Request body is too large.' }, 413); const body = await (async () => { try { return JSON.parse(raw) as { invoiceId?: unknown; txHash?: unknown }; } catch { return null; } })(); if (!body || typeof body.invoiceId !== 'string' || typeof body.txHash !== 'string' || !HEX_HASH.test(body.txHash)) return json({ error: 'invoiceId and a 32-byte transaction hash are required.' }, 400);
+  const invoice = await env.PAYMENTS!.prepare('SELECT * FROM invoices WHERE invoice_id = ?').bind(body.invoiceId).first<any>(); if (!invoice || !(await authorized(request, String(invoice.access_token_hash)))) return json({ error: 'Invoice not found or authorization failed.' }, 404); if (invoice.chain_id !== undefined && Number(invoice.chain_id) !== CHAIN_ID) return json({ error: 'Invoice chain configuration is invalid.' }, 409); if (invoiceTransactionConflict(invoice.tx_hash, body.txHash)) return json({ error: 'Invoice is already bound to another transaction.' }, 409);
+  if (Date.now() >= Date.parse(invoice.expires_at)) { await env.PAYMENTS!.prepare("UPDATE invoices SET status='expired', fulfillment_status='manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?").bind('Invoice expired before verification.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'expired' }, 402); }
+  try {
+    const chain = await rpc(env, 'eth_chainId', []); if (BigInt(chain) !== BigInt(CHAIN_ID)) throw new Error('Unexpected Robinhood Chain ID');
+    const tx = await rpc(env, 'eth_getTransactionByHash', [body.txHash]); if (!tx) return json({ status: 'pending', reason: 'Transaction not indexed yet.' }, 202);
+    const asset = invoice.asset as PaymentAsset; const config = paymentAssetConfig(asset); if (!config || typeof invoice.recipient !== 'string' || !HEX_ADDRESS.test(invoice.recipient) || !/^[0-9]+$/.test(String(invoice.amount_wei))) return json({ status: 'error', reason: 'Invoice payment configuration is invalid.' }, 500); if (config.tokenContract && String(invoice.token_contract ?? '').toLowerCase() !== config.tokenContract.toLowerCase()) return json({ status: 'error', reason: 'Invoice token configuration is invalid.' }, 500); const expectedRecipient = invoice.recipient.toLowerCase(); const expectedAmount = String(invoice.amount_wei); let validTransfer = false;
+    if (asset === 'ETH') { const to = typeof tx.to === 'string' ? tx.to.toLowerCase() : ''; const value = typeof tx.value === 'string' ? BigInt(tx.value).toString() : ''; validTransfer = HEX_ADDRESS.test(to) && to === expectedRecipient && value === expectedAmount; }
+    else {
+      const tokenContract = typeof invoice.token_contract === 'string' ? invoice.token_contract.toLowerCase() : ''; const txTo = typeof tx.to === 'string' ? tx.to.toLowerCase() : ''; const receiptForLogs = await rpc(env, 'eth_getTransactionReceipt', [body.txHash]);
+      const logs = Array.isArray(receiptForLogs?.logs) ? receiptForLogs.logs : [];
+      validTransfer = txTo === tokenContract && /^0x0+$/i.test(String(tx.value ?? '0x0')) && logs.some((log: any) => {
+        const topics = log?.topics; if (String(log?.address ?? '').toLowerCase() !== tokenContract || !Array.isArray(topics) || topics.length < 3 || String(topics[0]).toLowerCase() !== TRANSFER_TOPIC) return false;
+        const to = `0x${String(topics[2]).slice(-40)}`.toLowerCase(); const value = typeof log.data === 'string' && /^0x[0-9a-f]+$/i.test(log.data) ? BigInt(log.data).toString() : ''; return to === expectedRecipient && value === expectedAmount;
+      });
+    }
+    if (!validTransfer) { await env.PAYMENTS!.prepare("UPDATE invoices SET status='mismatch', fulfillment_status='manual_review', tx_hash=?, verification_reason=?, updated_at=? WHERE invoice_id=?").bind(body.txHash.toLowerCase(), 'Asset contract, recipient, exact amount, or Transfer event mismatch.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'mismatch', reason: 'Asset contract, recipient, exact amount, or Transfer event mismatch.' }, 402); }
+    const receipt = await rpc(env, 'eth_getTransactionReceipt', [body.txHash]); if (!receipt) { if (invoice.observed_block_hash || invoice.status === 'confirmed') { await env.PAYMENTS!.prepare("UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?").bind('Previously observed receipt is no longer canonical; manual review required.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'reorged', reason: 'Canonical receipt disappeared; manual review required.' }, 409); } return json({ status: 'pending', reason: 'Waiting for a canonical transaction receipt.' }, 202); }
+    if (invoice.observed_block_hash && receipt.blockHash && invoice.observed_block_hash.toLowerCase() !== String(receipt.blockHash).toLowerCase()) { await env.PAYMENTS!.prepare("UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?").bind('Canonical block changed after reorg.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'reorged', reason: 'Canonical block changed; manual review required.' }, 409); }
+    if (String(receipt.status).toLowerCase() !== '0x1') return json({ status: 'error', reason: 'Transaction receipt failed.' }, 400); const currentBlock = BigInt(await rpc(env, 'eth_blockNumber', [])); const includedBlock = BigInt(receipt.blockNumber); const depth = Number(currentBlock >= includedBlock ? currentBlock - includedBlock + 1n : 0n); const required = confirmationsRequired(env); const confirmed = depth >= required; const duplicate = await env.PAYMENTS!.prepare('SELECT invoice_id FROM invoices WHERE tx_hash = ? AND invoice_id <> ?').bind(body.txHash.toLowerCase(), body.invoiceId).first(); if (duplicate) return json({ status: 'error', reason: 'Transaction hash was already used.' }, 409); const status = confirmed ? 'confirmed' : 'awaiting_confirmations'; await env.PAYMENTS!.prepare('UPDATE invoices SET status=?, tx_hash=?, observed_block_hash=?, confirmations=?, verification_reason=?, fulfillment_status=?, updated_at=? WHERE invoice_id=?').bind(status, body.txHash.toLowerCase(), receipt.blockHash ?? null, depth, `${depth}/${required} confirmations`, confirmed ? 'ready' : 'awaiting_confirmations', new Date().toISOString(), body.invoiceId).run(); return json({ status, fulfillmentStatus: confirmed ? 'ready' : 'awaiting_confirmations', confirmations: depth, requiredConfirmations: required, asset, tokenContract: invoice.token_contract ?? undefined, recipient: invoice.recipient, amountWei: invoice.amount_wei, amountUnits: invoice.amount_wei, observedBlockHash: receipt.blockHash, reason: `${depth}/${required} confirmations` }, confirmed ? 200 : 202);
+  } catch (error) { return json({ status: 'error', reason: error instanceof Error ? error.message : 'On-chain verification failed.' }, 502); }
+}
+
+export async function getPaidReport(request: Request, env: PaymentEnv, scanId: string): Promise<Response> {
+  const disabled = failClosed(env); if (disabled) return disabled;
+  if (!SCAN_ID.test(scanId)) return json({ error: 'Not found.' }, 404);
+  const invoice = await env.PAYMENTS!.prepare("SELECT * FROM invoices WHERE scan_id = ? AND fulfillment_status IN ('ready', 'delivered') ORDER BY created_at DESC LIMIT 1").bind(scanId).first<any>();
+  if (!invoice || !(await authorized(request, String(invoice.access_token_hash)))) return json({ error: 'Paid report is not available.' }, 404);
+  const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash, network, contract, snapshot_block, json_report, markdown_report, created_at FROM reports WHERE scan_id = ?').bind(scanId).first<any>();
+  if (!report || report.report_hash !== invoice.report_hash) return json({ error: 'Report integrity check failed.' }, 500);
+  if (invoice.fulfillment_status === 'delivered') return json({ ...report, delivery: 'delivered', redelivered: true });
+  const now = new Date().toISOString();
+  const fulfillmentRef = `report:${scanId}:${crypto.randomUUID()}`;
+  await env.PAYMENTS!.prepare("UPDATE invoices SET fulfillment_status='delivered', fulfillment_ref=?, fulfilled_at=?, updated_at=? WHERE invoice_id=? AND fulfillment_status='ready'").bind(fulfillmentRef, now, now, invoice.invoice_id).run();
+  const claimed = await env.PAYMENTS!.prepare("SELECT invoice_id FROM invoices WHERE invoice_id=? AND fulfillment_status='delivered' AND fulfillment_ref=?").bind(invoice.invoice_id, fulfillmentRef).first();
+  if (!claimed) return json({ error: 'Paid report delivery was already completed or is no longer available.' }, 409);
+  return json({ ...report, delivery: 'delivered' });
+}
+
+export async function reconcileInvoice(request: Request, env: PaymentEnv, invoiceId: string): Promise<Response> {
+  const disabled = failClosed(env); if (disabled) return disabled;
+  if (!env.PAYMENT_OPERATOR_KEY) return json({ error: 'Not found.' }, 404);
+  const providedKey = request.headers.get('x-operator-key') ?? '';
+  if (!providedKey || !(await constantTimeEqual(providedKey, env.PAYMENT_OPERATOR_KEY))) return json({ error: 'Not found.' }, 404);
+  if (!/^lg_[0-9a-f-]{36}$/i.test(invoiceId)) return json({ error: 'Invalid invoiceId.' }, 400);
+  await env.PAYMENTS!.prepare("UPDATE invoices SET fulfillment_status='refund_manual_review', reconciled_at=?, updated_at=? WHERE invoice_id=? AND status IN ('expired','mismatch','reorged','error')").bind(new Date().toISOString(), new Date().toISOString(), invoiceId).run();
+  return json({ invoiceId, status: 'refund_manual_review', action: 'manual_review_only' });
+}
