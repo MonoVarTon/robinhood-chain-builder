@@ -47,6 +47,7 @@ function randomHex(bytes = 32): string {
   const data = crypto.getRandomValues(new Uint8Array(bytes));
   return [...data].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
+const HOLDER_LAG_BLOCKS = 6000n;
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -64,11 +65,11 @@ async function rpc(env: HolderEnv, method: string, params: unknown[]): Promise<u
   return payload.result;
 }
 
-export async function readHolderBalance(wallet: string, env: HolderEnv): Promise<{ raw: string; formatted: string }> {
+export async function readHolderBalance(wallet: string, env: HolderEnv, blockTag = 'latest'): Promise<{ raw: string; formatted: string }> {
   const chain = await rpc(env, 'eth_chainId', []);
   if (typeof chain !== 'string' || BigInt(chain) !== BigInt(HOLDER_TOKEN.chainId)) throw new Error('Configured holder RPC is not Robinhood Chain mainnet.');
   const data = `0x70a08231${encodeAddressArgument(wallet)}`;
-  const result = await rpc(env, 'eth_call', [{ to: HOLDER_TOKEN.address, data }, 'latest']);
+  const result = await rpc(env, 'eth_call', [{ to: HOLDER_TOKEN.address, data }, blockTag]);
   if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Token balance response was invalid.');
   const raw = BigInt(result);
   const scale = 10n ** BigInt(HOLDER_TOKEN.decimals);
@@ -170,5 +171,11 @@ export async function verifyDiscountProof(env: HolderEnv, proofToken: string): P
   if (!proof || Date.now() >= Date.parse(proof.expires_at)) return null;
   const balance = await readHolderBalance(proof.wallet_address, env);
   if (BigInt(balance.raw) < HOLDER_TOKEN.discountThreshold) return null;
+  // Flash-hold guard: the wallet must also have held the threshold ~10 minutes (6000 blocks) ago.
+  const head = BigInt(String(await rpc(env, 'eth_blockNumber', [])));
+  if (head > HOLDER_LAG_BLOCKS) {
+    const earlier = await readHolderBalance(proof.wallet_address, env, `0x${(head - HOLDER_LAG_BLOCKS).toString(16)}`);
+    if (BigInt(earlier.raw) < HOLDER_TOKEN.discountThreshold) return null;
+  }
   return { wallet: normalizeAddress(proof.wallet_address), balance };
 }

@@ -60,10 +60,10 @@ const otherTxHash = `0x${'b'.repeat(64)}`;
 const holderProof = 'd'.repeat(64);
 const ownerWallet = '0x1111111111111111111111111111111111111111';
 async function hashValue(value: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map((x) => x.toString(16).padStart(2, '0')).join(''); }
-function holderRpc(rawBalance: bigint) {
+function holderRpc(rawBalance: bigint, earlierBalance: bigint = rawBalance) {
   globalThis.fetch = (async (_input: any, init?: any) => {
     const body = JSON.parse(String(init?.body ?? '{}'));
-    const result = body.method === 'eth_chainId' ? '0x1237' : `0x${rawBalance.toString(16)}`;
+    const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? '0x1000000' : `0x${(body.params?.[1] === 'latest' ? rawBalance : earlierBalance).toString(16)}`;
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
   }) as typeof fetch;
 }
@@ -122,7 +122,7 @@ describe('payment adversarial invariants', () => {
     assert.equal(replayJson.idempotentReplay, true);
     assert.equal(replayJson.network, 'mainnet');
     assert.equal(replayJson.chainId, 4663);
-    assert.equal(replayJson.amountUnits, '29000000');
+    assert.ok(BigInt(replayJson.amountUnits) > 29000000n && BigInt(replayJson.amountUnits) <= 29009999n, 'USDG amount = $29 plus <1 cent unique dust');
     assert.equal(replayJson.tokenDecimals, 6);
     const replay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'ETH' }) }), envFor(db));
     assert.equal(replay.status, 409);
@@ -139,7 +139,7 @@ describe('payment adversarial invariants', () => {
     assert.equal(invoice.quotedUsdCents, 2320);
     assert.equal(invoice.basePriceUsdCents, 2900);
     assert.equal(invoice.discountPercent, 20);
-    assert.equal(invoice.amountWei, '23200000');
+    assert.ok(BigInt(invoice.amountWei) > 23200000n && BigInt(invoice.amountWei) <= 23209999n);
     assert.equal(invoice.benefit, 'holder_discount');
     assert.equal(invoice.holderWallet, ownerWallet);
     assert.equal(db.invoices[0].quoted_usd_cents, 2320);
@@ -152,6 +152,16 @@ describe('payment adversarial invariants', () => {
     db.holderProofs.push({ proof_hash: await hashValue(holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
     holderRpc(1_160_000n * 10n ** 18n);
     const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': 'discount-key-654321', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'holder_discount', holderProof }) }), envFor(db));
+    assert.equal(response.status, 403);
+    assert.equal(db.invoices.length, 0);
+  });
+
+  it('denies the discount to a wallet that only acquired the threshold recently (flash-hold)', async () => {
+    const db = new FakeD1();
+    db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
+    db.holderProofs.push({ proof_hash: await hashValue(holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
+    holderRpc(3_400_000n * 10n ** 18n, 0n);
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': 'flash-hold-key-12345', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'holder_discount', holderProof }) }), envFor(db));
     assert.equal(response.status, 403);
     assert.equal(db.invoices.length, 0);
   });
@@ -179,11 +189,59 @@ describe('payment adversarial invariants', () => {
     assert.equal((await redownload.json()).redelivered, true);
   });
 
-  it('marks an expired invoice without calling the RPC', async () => {
+  const expiredEthInvoice = async (db: FakeD1, id: string, expiredMsAgo: number) => {
+    db.invoices.push({ invoice_id: id, scan_id: scanId, access_token_hash: await hashValue('secret'), expires_at: new Date(Date.now() - expiredMsAgo).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: null });
+  };
+  const verifyReq = (id: string) => new Request('https://x/api/payments/verify', { method: 'POST', headers: { authorization: 'Bearer secret' }, body: JSON.stringify({ invoiceId: id, txHash }) });
+  const chainFetch = (blockTimestampSec: number) => { globalThis.fetch = (async (_input: any, init?: any) => { const body = JSON.parse(String(init?.body ?? '{}')); const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? '0x20' : body.method === 'eth_getTransactionByHash' ? { to: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', value: '29000000000000000' } : body.method === 'eth_getBlockByNumber' ? { timestamp: `0x${blockTimestampSec.toString(16)}` } : { status: '0x1', blockNumber: '0xf', blockHash: `0x${'c'.repeat(64)}`, logs: [] }; return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 }); }) as typeof fetch; };
+
+  it('rejects verification for an unknown/unauthorised invoice before touching the RPC', async () => {
     const db = new FakeD1();
     db.invoices.push({ invoice_id: 'lg_expired', scan_id: scanId, access_token_hash: '', expires_at: new Date(Date.now() - 1000).toISOString(), tx_hash: null, chain_id: 4663 });
-    const response = await verifyPayment(new Request('https://x/api/payments/verify', { method: 'POST', headers: { authorization: 'Bearer secret' }, body: JSON.stringify({ invoiceId: 'lg_expired', txHash }) }), envFor(db));
+    const response = await verifyPayment(verifyReq('lg_expired'), envFor(db));
     assert.equal(response.status, 404);
+  });
+
+  it('accepts a payment that was mined inside the window even if verified after expiry', async () => {
+    const db = new FakeD1(); await expiredEthInvoice(db, 'lg_late_ok', 60_000);
+    chainFetch(Math.floor((Date.now() - 120_000) / 1000));
+    const response = await verifyPayment(verifyReq('lg_late_ok'), envFor(db));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, 'confirmed');
+  });
+
+  it('rejects a payment that was mined after the invoice expired', async () => {
+    const db = new FakeD1(); await expiredEthInvoice(db, 'lg_late_bad', 60_000);
+    chainFetch(Math.floor(Date.now() / 1000));
+    const response = await verifyPayment(verifyReq('lg_late_bad'), envFor(db));
+    assert.equal(response.status, 402);
+    assert.equal(db.invoices[0].status, 'expired');
+  });
+
+  it('marks an expired invoice expired when no transaction exists', async () => {
+    const db = new FakeD1(); await expiredEthInvoice(db, 'lg_none', 60_000);
+    globalThis.fetch = (async (_i: any, init?: any) => { const body = JSON.parse(String(init?.body ?? '{}')); return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: body.method === 'eth_chainId' ? '0x1237' : null }), { status: 200 }); }) as typeof fetch;
+    const response = await verifyPayment(verifyReq('lg_none'), envFor(db));
+    assert.equal(response.status, 402);
+    assert.equal(db.invoices[0].status, 'expired');
+  });
+
+  it('gives concurrent USDG invoices different exact amounts so one payment cannot be claimed by another invoice', async () => {
+    const db = new FakeD1(); db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
+    const amounts = new Set<string>();
+    for (let n = 0; n < 6; n += 1) {
+      const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': `unique-amount-key-${n}-abcdefgh`, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG' }) }), envFor(db));
+      assert.equal(response.status, 201); amounts.add((await response.json() as any).amountUnits);
+    }
+    assert.ok(amounts.size >= 4, 'amounts should differ across invoices');
+  });
+
+  it('does not let a different invoice token fetch a paid report', async () => {
+    const db = new FakeD1();
+    db.invoices.push({ invoice_id: 'lg_paid', scan_id: scanId, report_hash: 'hash-a', access_token_hash: await hashValue('owner-token'), fulfillment_status: 'ready', created_at: new Date().toISOString() });
+    db.reports.push({ scan_id: scanId, report_hash: 'hash-a', json_report: '{}', markdown_report: '# r' });
+    const denied = await getPaidReport(new Request(`https://x/api/reports/${scanId}`, { headers: { authorization: 'Bearer someone-else' } }), envFor(db), scanId);
+    assert.equal(denied.status, 404);
   });
 
   it('rejects duplicate transaction hashes and does not overwrite another invoice', async () => {

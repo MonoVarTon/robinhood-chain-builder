@@ -1,6 +1,6 @@
 import { reviewEvidence, type WorkerEvidence } from './ai-review.js';
 import { createInvoice, getInvoice, getPaidReport, reconcileInvoice, saveReport, verifyPayment, type PaymentEnv } from './payment-api.js';
-import { runDeepAnalysis, type DeepAnalysis } from './deep-analysis.js';
+import { dispatcherSelectors, runDeepAnalysis, stripMetadataTail, type DeepAnalysis } from './deep-analysis.js';
 import { buildAuditReport, type AuditReport } from './audit-report.js';
 import { createHolderChallenge, readHolderBalance, verifyHolderSignature, type HolderEnv } from './holder-entitlement.js';
 
@@ -36,7 +36,7 @@ const SLOTS = {
 } as const;
 const SELECTORS: Record<string, string> = {
   pause: '8456cb59', unpause: '3f4ba83a', mint: '40c10f19', burn: '42966c68',
-  upgradeTo: '3659cfe6', upgradeToAndCall: '4f1ef286', setImplementation: 'f5d7d6b1',
+  upgradeTo: '3659cfe6', upgradeToAndCall: '4f1ef286', setImplementation: 'd784d426', // keccak256('setImplementation(address)')[:4]
 };
 const DISCLAIMER = 'Automated read-only evidence only. This is not a security audit, financial advice, or a safety guarantee. Absence of an observed signal does not prove absence of risk.';
 
@@ -75,7 +75,8 @@ async function rpc(url: string, method: string, params: unknown[]): Promise<unkn
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'robinhood-chain-builder/worker' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error('Selected public RPC is unavailable.');
   const payload = await response.json() as { result?: unknown; error?: { message?: string } };
-  if (payload.error || payload.result === undefined) throw new Error('Selected public RPC did not return a valid response.');
+  if (payload.error) throw new Error(`Selected public RPC returned an error: ${String(payload.error.message ?? 'unknown').slice(0, 160)}`);
+  if (payload.result === undefined) throw new Error('Selected public RPC did not return a valid response.');
   return payload.result;
 }
 const hexNumber = (value: unknown): bigint => {
@@ -111,9 +112,10 @@ async function inspect(address: string, network: Network, env: Env) {
     { id: 'contract.bytecode', category: 'snapshot', status: deployed ? 'confirmed' : 'not_detected', title: 'Contract bytecode', explanation: deployed ? 'Runtime bytecode exists at the pinned snapshot.' : 'No runtime bytecode was returned; this may be an EOA or undeployed address.', method: 'eth_getCode', confidence: 'high', blockNumber: block.toString(), sourceUrl: `${config.explorer}/address/${address}` },
     { id: 'contract.bytecode-hash', category: 'snapshot', status: deployed ? 'confirmed' : 'not_detected', title: 'Runtime bytecode digest', explanation: deployed ? 'SHA-256 identifies the observed runtime bytecode; full bytecode is not included.' : 'No bytecode digest is available.', method: 'SHA-256(eth_getCode)', confidence: 'high', rawValue: deployed ? await digestCode(code) : '0x', blockNumber: block.toString() },
   ];
-  const lowerCode = code.toLowerCase();
+  let pushedSelectors: Set<string>; try { pushedSelectors = dispatcherSelectors(code); } catch { pushedSelectors = new Set<string>(); }
+  const lowerCode = stripMetadataTail(code).code.toLowerCase();
   for (const [name, selector] of Object.entries(SELECTORS)) {
-    const found = deployed && lowerCode.includes(selector);
+    const found = deployed && (pushedSelectors.has(selector) || (pushedSelectors.size === 0 && lowerCode.includes(selector)));
     evidence.push({ id: `privileged.${name}`, category: 'privileged_function', status: found ? 'confirmed' : 'not_detected', title: `${name} selector`, explanation: found ? 'Known 4-byte selector appears in runtime bytecode; reachability is not established.' : 'Known selector was not found; equivalent custom logic may still exist.', method: 'bounded runtime selector scan', confidence: 'low', rawValue: `0x${selector}`, blockNumber: block.toString() });
   }
   for (const observation of slotResults) {
@@ -149,8 +151,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
     return json({ projectId: env.REOWN_PROJECT_ID });
   }
   if (request.method === 'POST' && url.pathname === '/api/holder/challenge') { const limited = checkRateLimit(request, 'holder_challenge', 15); if (limited) return limited; return createHolderChallenge(request, env); }
-  if (request.method === 'POST' && url.pathname === '/api/holder/verify') return verifyHolderSignature(request, env);
+  if (request.method === 'POST' && url.pathname === '/api/holder/verify') { const limited = checkRateLimit(request, 'holder_verify', 15); if (limited) return limited; return verifyHolderSignature(request, env); }
   if (request.method === 'GET' && url.pathname === '/api/tokens/369') {
+    const tokenLimited = checkRateLimit(request, 'token369', 30); if (tokenLimited) return tokenLimited;
     const wallet = url.searchParams.get('wallet');
     if (wallet !== null && !ADDRESS.test(wallet)) return json({ error: 'Provide a valid public EVM wallet address.' }, 400);
     const response: Record<string, unknown> = { token: TOKEN_369, network: NETWORKS.mainnet, holderCheck: 'read-only balanceOf; wallet signature not verified' };
@@ -158,7 +161,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     return json(response);
   }
   if (request.method === 'POST' && url.pathname === '/api/invoices') { const limited = checkRateLimit(request, 'invoices', 20); if (limited) return limited; return createInvoice(request, env); }
-  if (request.method === 'POST' && url.pathname === '/api/payments/verify') return verifyPayment(request, env);
+  if (request.method === 'POST' && url.pathname === '/api/payments/verify') { const limited = checkRateLimit(request, 'verify', 60); if (limited) return limited; return verifyPayment(request, env); }
   if (request.method === 'GET' && url.pathname.startsWith('/api/invoices/')) return getInvoice(request, env, url.pathname.split('/').pop() ?? '');
   if (request.method === 'GET' && url.pathname.startsWith('/api/reports/')) return getPaidReport(request, env, url.pathname.split('/').pop() ?? '');
   if (request.method === 'POST' && url.pathname === '/api/scan') {
@@ -192,4 +195,4 @@ async function handle(request: Request, env: Env): Promise<Response> {
   if (assetPath === '/operator' || assetPath.startsWith('/operator/') || assetPath === '/feedback' || assetPath.startsWith('/api/')) return json({ error: 'Not found' }, 404);
   return env.ASSETS.fetch(new Request(new URL(assetPath, url), request));
 }
-export default { async fetch(request: Request, env: Env): Promise<Response> { try { return safeHeaders(await handle(request, env)); } catch (error) { return safeHeaders(json({ error: error instanceof Error ? error.message : 'Request failed.' }, 502)); } } };
+export default { async fetch(request: Request, env: Env): Promise<Response> { try { return safeHeaders(await handle(request, env)); } catch (error) { console.error('worker_error', error instanceof Error ? error.message : String(error)); return safeHeaders(json({ error: 'Request failed. Try again shortly.' }, 502)); } } };

@@ -9,7 +9,10 @@ const publicDirectory = resolve(scriptDirectory, '../public');
 const localAssets = resolve(projectRoot, 'src/alpha/public');
 
 await mkdir(resolve(publicDirectory, 'assets'), { recursive: true });
-await cp(resolve(localAssets, 'assets/369-favicon.svg'), resolve(publicDirectory, 'assets/369-favicon.svg'));
+const faviconSource = resolve(localAssets, 'assets/369-favicon.svg');
+const faviconTarget = resolve(publicDirectory, 'assets/369-favicon.svg');
+// Fresh clones do not have ../../src/alpha (untracked); the committed public/assets favicon is then used as-is.
+await access(faviconSource).then(() => cp(faviconSource, faviconTarget), () => access(faviconTarget));
 
 await build({
   entryPoints: [resolve(scriptDirectory, 'wallet-connect-entry.js')],

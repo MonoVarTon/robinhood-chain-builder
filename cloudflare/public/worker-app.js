@@ -285,6 +285,9 @@ const buildPaymentTransaction = (invoice, account) => {
   }
   throw new Error('Unsupported payment asset. Payment was blocked.');
 };
+const PENDING_KEY = 'rcb.pendingPayment.v1';
+const savePendingPayment = (record) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(record)); } catch { /* storage unavailable */ } };
+const loadPendingPayment = () => { try { const raw = localStorage.getItem(PENDING_KEY); if (!raw) return null; const record = JSON.parse(raw); return record && typeof record.scanId === 'string' && record.invoice && typeof record.invoice.accessToken === 'string' && /^0x[0-9a-fA-F]{64}$/.test(record.txHash || '') ? record : null; } catch { return null; } };
 const retrievePaidReport = async () => {
   const report = await request(`/api/reports/${encodeURIComponent(latestScan.scanId)}`, { headers: { Authorization: `Bearer ${latestInvoice.accessToken}` } });
   $('#markdownReport').textContent = report.markdown_report;
@@ -381,7 +384,19 @@ $('#createInvoice')?.addEventListener('click', async () => {
     const sendAccount = await ensureWalletContext(wallet, invoiceAccount, true);
     transaction.from = sendAccount;
     const txHash = await wallet.request({ method: 'eth_sendTransaction', params: [transaction] });
+    savePendingPayment({ scanId: latestScan.scanId, invoice: latestInvoice, txHash });
     await verifyAndDeliver(txHash);
   } catch (error) { paymentMessage(error instanceof Error ? error.message : 'Wallet payment failed.'); }
   finally { button.disabled = false; }
 });
+
+$('#retrieveReport')?.addEventListener('click', async () => { try { await retrievePaidReport(); } catch (error) { paymentMessage(error instanceof Error ? error.message : 'Report retrieval failed.'); } });
+// Resume after a page reload or closed tab: the payment may already be on-chain, so re-verify instead of losing access.
+(async () => {
+  const pending = loadPendingPayment();
+  if (!pending || latestInvoice || location.protocol === 'file:') return;
+  latestInvoice = pending.invoice; latestScan = latestScan ?? { scanId: pending.scanId };
+  const retrieve = $('#retrieveReport'); if (retrieve) retrieve.hidden = false; const details = $('#invoiceDetails'); if (details) details.hidden = false;
+  paymentMessage('A previous payment was found. Re-checking it on Robinhood Chain…', true);
+  try { await verifyAndDeliver(pending.txHash); } catch (error) { paymentMessage(error instanceof Error ? error.message : 'Payment verification failed.'); }
+})();

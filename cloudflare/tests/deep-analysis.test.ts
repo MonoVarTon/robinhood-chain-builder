@@ -1,6 +1,6 @@
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runDeepAnalysis } from '../src/deep-analysis.js';
+import { dispatcherSelectors, runDeepAnalysis, stripMetadataTail } from '../src/deep-analysis.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -103,3 +103,40 @@ describe('deep analysis phases', () => {
 });
 
 after(() => { globalThis.fetch = originalFetch; });
+
+describe('static analysis false-positive guards', () => {
+  const offline = async () => { throw new Error('offline'); };
+  // PUSH1 0x01 PUSH1 0x00 RETURN-ish runtime (60 01 60 00 f3) + CBOR metadata trailer containing 0xff 0xf4 0x32 bytes.
+  const meta = 'a2646970667358221220ff32f4' + '00'.repeat(20) + '64736f6c63430008180033';
+  const metaLen = (meta.length / 2).toString(16).padStart(4, '0');
+  const code = `0x60016000f3${meta}${metaLen}`;
+
+  it('strips the CBOR metadata trailer', () => {
+    const out = stripMetadataTail(code);
+    assert.equal(out.trimmed, true);
+    assert.equal(out.code, '0x60016000f3');
+  });
+
+  it('does not report SELFDESTRUCT/DELEGATECALL/ORIGIN that only exist inside compiler metadata', async () => {
+    const report = await runDeepAnalysis('0x0000000000000000000000000000000000000001', 'mainnet', 1n, code, offline, {});
+    for (const id of ['static.selfdestruct', 'static.delegatecall', 'static.tx-origin']) assert.equal(report.staticAnalysis.signals.find((s) => s.id === id)?.status, 'not_detected', id);
+  });
+
+  it('still reports a real SELFDESTRUCT in runtime code', async () => {
+    const real = `0x6000ff${meta}${metaLen}`; // PUSH1 0 SELFDESTRUCT
+    const report = await runDeepAnalysis('0x0000000000000000000000000000000000000001', 'mainnet', 1n, real, offline, {});
+    assert.equal(report.staticAnalysis.signals.find((s) => s.id === 'static.selfdestruct')?.status, 'signal');
+  });
+
+  it('reads selectors only from PUSH4 operands, not from arbitrary hex alignment', () => {
+    assert.ok(dispatcherSelectors('0x638456cb5914').has('8456cb59'));
+    assert.equal(dispatcherSelectors('0x60018456cb5960').has('8456cb59'), false);
+  });
+
+  it('reports an RPC outage as unavailable, not as a contract revert', async () => {
+    const down = await runDeepAnalysis('0x0000000000000000000000000000000000000001', 'mainnet', 1n, '0x6000', async () => { throw new Error('Selected public RPC is unavailable.'); }, {});
+    assert.equal(down.simulation.ethCall.status, 'unavailable');
+    const reverted = await runDeepAnalysis('0x0000000000000000000000000000000000000001', 'mainnet', 1n, '0x6000', async (m) => { if (m === 'eth_call') throw new Error('execution reverted'); throw new Error('x'); }, {});
+    assert.equal(reverted.simulation.ethCall.status, 'reverted');
+  });
+});
