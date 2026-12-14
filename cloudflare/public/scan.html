@@ -52,12 +52,20 @@
       </section>
       <section class="material-sheet" aria-labelledby="tokenUtilityTitle">
         <div class="sheet-header"><span class="label" id="tokenUtilityTitle">369 AETHER UTILITY</span><span class="live-tag">MAINNET / READ-ONLY</span></div>
-        <p>Use the official 369 Aether contract for a scan or verify the connected wallet's ownership. Verification requests a message signature only; it never sends a transaction.</p>
+        <p>369 is the utility token for 369 Aether. A short, bounded read-only evidence summary is available to everyone. A wallet that completes signature and balance checks for at least 3,333,333 369 may qualify for a 20% discount on the optional paid expanded report. Holding 369 does not unlock the full report for free.</p>
         <p><code>0xde4a70d9c0d0623cf8784e671e2c8e756508d211</code></p>
         <div class="result-actions"><button id="use369Token" class="button button-secondary" type="button">Use official 369 contract</button><button id="check369Holder" class="button button-secondary" type="button">Verify wallet &amp; check 369 benefits</button></div>
         <pre id="holderChallengeText" class="holder-message" hidden></pre>
         <button id="signHolderChallenge" class="button button-primary" type="button" hidden>Sign this verification message</button>
         <p id="tokenUtilityMessage" class="form-message" role="status" aria-live="polite"></p>
+      </section>
+      <section class="material-sheet" aria-labelledby="projectInfoTitle">
+        <div class="sheet-header"><span class="label" id="projectInfoTitle">ABOUT 369 AETHER</span><span class="live-tag">INDEPENDENT PROJECT</span></div>
+        <p>369 Aether is building developer tools for Robinhood Chain. Robinhood Chain Builder is a public beta that produces bounded, read-only reports about public contract data at a specific block. The reports are automated evidence, not security audits or guarantees of safety.</p>
+        <p><strong>Founder:</strong> <a href="https://github.com/MonoVarTon">Aliaksei Choshau</a></p>
+        <p><strong>Contact:</strong> <a href="mailto:hello@369aether.net">hello@369aether.net</a></p>
+        <p><strong>Source code:</strong> <a href="https://github.com/MonoVarTon/robinhood-chain-builder">GitHub repository</a></p>
+        <p><strong>Token listing:</strong> <a href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Pons launch record</a></p>
       </section>
       <section id="scanResult" class="scan-result" aria-labelledby="resultHeading" hidden>
         <div class="section-heading"><div><p class="eyebrow">FREE SCAN / SELECTED EVIDENCE</p><h2 id="resultHeading">Evidence at <code id="resultBlock">—</code>.</h2></div></div>
@@ -71,7 +79,7 @@
         <p id="paymentMessage" class="form-message" role="status"></p>
         <label for="paymentAsset">Payment asset<select id="paymentAsset"><option value="ETH">Native ETH</option><option value="USDG">USDG (official Robinhood Chain contract)</option></select></label>
         <label for="holderBenefit">Holder benefit<select id="holderBenefit"><option value="none">No holder discount — $29.00</option><option value="holder_discount" disabled>20% holder discount — $23.20 (verify at least 3,333,333 369 first)</option></select></label>
-        <p id="holderBenefitNotice" class="result-disclaimer">Verify the wallet first. A balance of 1,000,000 369 qualifies for the bounded free summary; the 20% paid-report discount requires 3,333,333 369. The public bounded summary remains available to everyone.</p>
+        <p id="holderBenefitNotice" class="result-disclaimer">The short bounded summary is free and available to everyone. After signature and balance checks, wallets holding at least 3,333,333 369 may qualify for a 20% discount on this paid expanded report. Holding 369 does not make the full report free.</p>
         <button id="createInvoice" class="button button-primary" type="button">Connect wallet and pay $29.00</button>
         <div id="invoiceDetails" hidden><p id="walletPaymentStatus">Waiting for wallet approval…</p><p>Exact amount: <strong id="invoiceAmount">—</strong> <span id="invoiceAsset">—</span> to <code id="invoiceRecipient">—</code>.</p><p id="invoiceTokenContract" class="result-disclaimer"></p><button id="retrieveReport" class="button button-secondary" type="button" hidden>Retrieve paid report</button></div>
         <p class="result-disclaimer">The full report is delivered only after exact payment verification. The wallet signs the transaction; the site never receives a seed phrase or private key.</p>
