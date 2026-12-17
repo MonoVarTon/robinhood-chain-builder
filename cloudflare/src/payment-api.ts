@@ -3,7 +3,7 @@ import { verifyDiscountProof } from './holder-entitlement.js';
 export type D1Statement = {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<{ success: boolean }>;
+  run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
 };
 export type D1Database = { prepare(query: string): D1Statement };
 
@@ -42,11 +42,24 @@ function ttlMs(env: PaymentEnv): number { const seconds = Number(env.PAYMENT_QUO
 function confirmationsRequired(env: PaymentEnv): number { const value = Number(env.PAYMENT_CONFIRMATIONS ?? '2'); return Number.isInteger(value) && value >= 1 && value <= 100 ? value : 2; }
 async function rpc(env: PaymentEnv, method: string, params: unknown[]): Promise<any> { const response = await fetch(env.ROBINHOOD_MAINNET_RPC ?? DEFAULT_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(8000) }); if (!response.ok) throw new Error('Robinhood Chain RPC unavailable'); const payload = await response.json() as { result?: any; error?: unknown }; if (payload.error || payload.result === undefined) throw new Error('Robinhood Chain RPC returned an invalid response'); return payload.result; }
 export function calculateAmountWeiFromUsdCents(priceMicros: bigint, usdCents: bigint): bigint { if (priceMicros <= 0n || usdCents <= 0n) throw new Error('Price and USD cents must be positive.'); const numerator = usdCents * 10n ** 22n; return (numerator + priceMicros - 1n) / priceMicros; }
-async function quoteAmountWei(env: PaymentEnv, usdCents = BigInt(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900')): Promise<{ amountWei: string; priceUsd: number }> { const response = await fetch('https://api.coinbase.com/v2/prices/ETH-USD/spot', { signal: AbortSignal.timeout(8000) }); if (!response.ok) throw new Error('ETH/USD quote unavailable'); const payload = await response.json() as { data?: { amount?: string } }; const priceUsd = Number(payload.data?.amount); if (!Number.isFinite(priceUsd) || priceUsd < 50 || priceUsd > 1_000_000) throw new Error('ETH/USD quote invalid'); const priceMicros = BigInt(priceUsd.toFixed(6).replace('.', '')); const amountWei = calculateAmountWeiFromUsdCents(priceMicros, usdCents); if (amountWei <= 0n) throw new Error('Calculated ETH amount is invalid'); return { amountWei: amountWei.toString(), priceUsd }; }
+async function quoteAmountWei(usdCents: bigint): Promise<{ amountWei: string; priceUsd: number }> {
+  const response = await fetch('https://api.coinbase.com/v2/prices/ETH-USD/spot', { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error('ETH/USD quote unavailable');
+  const payload = await response.json() as { data?: { amount?: string } };
+  const amount = payload.data?.amount;
+  if (typeof amount !== 'string' || !/^\d{1,7}(?:\.\d{1,18})?$/.test(amount)) throw new Error('ETH/USD quote invalid');
+  const [whole, fraction = ''] = amount.split('.');
+  const dollars = BigInt(whole!);
+  if (dollars < 50n || dollars > 1_000_000n || (dollars === 1_000_000n && /[1-9]/.test(fraction))) {
+    throw new Error('ETH/USD quote out of range');
+  }
+  // Round the decimal provider quote to microdollars without a binary floating-point round trip.
+  const digits = fraction.padEnd(7, '0');
+  const priceMicros = dollars * 1_000_000n + BigInt(digits.slice(0, 6)) + (digits[6]! >= '5' ? 1n : 0n);
+  return { amountWei: calculateAmountWeiFromUsdCents(priceMicros, usdCents).toString(), priceUsd: Number(priceMicros) / 1_000_000 };
+}
 export function calculateTokenAmountFromUsdCents(usdCents: bigint, decimals: number): bigint { if (usdCents <= 0n || decimals < 2 || decimals > 30) throw new Error('Invalid token quote configuration.'); return usdCents * 10n ** BigInt(decimals - 2); }
 function randomBelow(max: number): number { const buf = new Uint32Array(1); crypto.getRandomValues(buf); return buf[0]! % max; }
-/** Add a few base units so concurrent invoices never share an exact amount (prevents claiming someone else's identical payment). Max overpay: <$0.01 USDG, ~1e-13 ETH. */
-async function uniqueAmount(env: PaymentEnv, asset: PaymentAsset, base: string): Promise<string> { const maxDust = asset === 'ETH' ? 99_999 : 9_999; for (let attempt = 0; attempt < 8; attempt += 1) { const candidate = (BigInt(base) + BigInt(1 + randomBelow(maxDust))).toString(); const clash = await env.PAYMENTS!.prepare('SELECT invoice_id FROM invoices WHERE asset = ? AND amount_wei = ? AND expires_at > ? LIMIT 1').bind(asset, candidate, new Date().toISOString()).first(); if (!clash) return candidate; } throw new Error('Could not allocate a unique invoice amount; retry.'); }
 function assetFromInput(value: unknown): PaymentAsset { if (value === undefined || value === null || value === '') return 'ETH'; if (value !== 'ETH' && value !== 'USDG') throw new Error('Unsupported payment asset.'); return value; }
 async function authorized(request: Request, tokenHash: string): Promise<boolean> { const header = request.headers.get('authorization') ?? ''; if (!header.startsWith('Bearer ') || header.length > 7 + 200) return false; return (await hashToken(header.slice(7))) === tokenHash; }
 
@@ -62,11 +75,17 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
   if (benefit === 'none' && body.holderProof !== undefined) return json({ error: 'A holder proof must be paired with exactly one supported benefit.' }, 400);
   if (benefit === 'holder_discount' && typeof body.holderProof !== 'string') return json({ error: 'Verify wallet ownership and current 369 balance before applying the holder discount.' }, 403);
   const idempotencyHash = await hashToken(idempotencyKey);
-  const existing = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, benefit_type, benefit_wallet FROM invoices WHERE idempotency_key_hash = ?').bind(idempotencyHash).first<any>();
-  if (existing) {
-    if (existing.scan_id !== body.scanId || existing.asset !== asset || (existing.benefit_type ?? 'none') !== benefit) return json({ error: 'Idempotency-Key is already bound to a different invoice payload.' }, 409);
+  const scanId = body.scanId;
+  async function replay(): Promise<Response | undefined> {
+    const existing = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, benefit_type, benefit_wallet FROM invoices WHERE idempotency_key_hash = ?').bind(idempotencyHash).first<any>();
+    if (!existing) return undefined;
+    if (existing.scan_id !== scanId || existing.asset !== asset || (existing.benefit_type ?? 'none') !== benefit) return json({ error: 'Idempotency-Key is already bound to a different invoice payload.' }, 409);
     const replayAssetConfig = ASSETS[existing.asset as PaymentAsset] ?? ASSETS.ETH;
-    const baseCents = Number(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900');
+    // The ledger stores the final price. Reverse 80% only if rounding has a unique inverse.
+    // E.g. both 2902 and 2903 cents become 2322 cents, so omit the base in that case.
+    const finalCents = BigInt(existing.quoted_usd_cents);
+    const baseCents = existing.benefit_type !== 'holder_discount' ? Number(finalCents)
+      : finalCents % 4n === 2n ? undefined : Number((finalCents * 5n + 2n) / 4n);
     return json({
       invoiceId: existing.invoice_id,
       scanId: existing.scan_id,
@@ -80,7 +99,7 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
       amountWei: existing.amount_wei,
       amountUnits: existing.amount_wei,
       quotedUsdCents: Number(existing.quoted_usd_cents),
-      basePriceUsdCents: Number.isInteger(baseCents) && baseCents > 0 ? baseCents : 2900,
+      basePriceUsdCents: baseCents,
       benefit: existing.benefit_type ?? 'none',
       discountPercent: (existing.benefit_type ?? 'none') === 'holder_discount' ? 20 : 0,
       holderWallet: existing.benefit_wallet ?? undefined,
@@ -91,6 +110,16 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
       idempotentReplay: true,
     }, 200);
   }
+  const existing = await replay();
+  if (existing) return existing;
+  const recipient = receiver(env);
+  if (!HEX_ADDRESS.test(recipient) || /^0x0{40}$/.test(recipient)) {
+    return json({ error: 'Invoice recipient is not configured correctly.' }, 503);
+  }
+  const price = env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900';
+  if (!/^[1-9][0-9]*$/.test(price) || !Number.isSafeInteger(Number(price))) {
+    return json({ error: 'Report price is not configured correctly.' }, 503);
+  }
   let holderWallet: string | null = null;
   if (benefit === 'holder_discount') {
     try { holderWallet = (await verifyDiscountProof(env, body.holderProof as string))?.wallet ?? null; }
@@ -98,9 +127,57 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
     if (!holderWallet) return json({ error: 'Holder proof expired or current balance is below 3,333,333 369. Verify the wallet again.' }, 403);
   }
   const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash FROM reports WHERE scan_id = ?').bind(body.scanId).first<any>(); if (!report) return json({ error: 'Scan report was not found or has expired.' }, 404);
-  const now = new Date(); const expires = new Date(now.getTime() + ttlMs(env)); const configuredCents = BigInt(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900'); const quotedCents = benefit === 'holder_discount' ? (configuredCents * 80n + 50n) / 100n : configuredCents; const assetConfig = ASSETS[asset]; const quote = asset === 'ETH' ? await quoteAmountWei(env, quotedCents) : { amountWei: calculateTokenAmountFromUsdCents(quotedCents, assetConfig.decimals).toString(), priceUsd: 1 }; const uniqueWei = await uniqueAmount(env, asset, quote.amountWei); quote.amountWei = uniqueWei; const invoiceId = `lg_${crypto.randomUUID()}`; const accessToken = crypto.randomUUID();
-  await env.PAYMENTS!.prepare(`INSERT INTO invoices (invoice_id, scan_id, report_hash, idempotency_key_hash, access_token_hash, product, chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, fulfillment_status, updated_at, benefit_type, benefit_wallet) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', 'awaiting_payment', ?, ?, ?)`).bind(invoiceId, body.scanId, report.report_hash, idempotencyHash, await hashToken(accessToken), PRODUCT, CHAIN_ID, asset, assetConfig.tokenContract ?? null, receiver(env), quote.amountWei, Number(quotedCents), now.toISOString(), expires.toISOString(), now.toISOString(), benefit, holderWallet).run();
-  return json({ invoiceId, scanId: body.scanId, product: PRODUCT, network: 'mainnet', chainId: CHAIN_ID, asset, tokenContract: assetConfig.tokenContract, tokenDecimals: assetConfig.decimals, recipient: receiver(env), amountWei: quote.amountWei, amountUnits: quote.amountWei, quotedUsdCents: Number(quotedCents), basePriceUsdCents: Number(configuredCents), benefit, discountPercent: benefit === 'holder_discount' ? 20 : 0, holderWallet: holderWallet ?? undefined, quotePriceUsd: quote.priceUsd, createdAt: now.toISOString(), expiresAt: expires.toISOString(), accessToken }, 201);
+  const configuredCents = BigInt(price);
+  const quotedCents = benefit === 'holder_discount' ? (configuredCents * 80n + 50n) / 100n : configuredCents;
+  const assetConfig = ASSETS[asset];
+  let quote: { amountWei: string; priceUsd: number };
+  if (asset === 'ETH') {
+    try { quote = await quoteAmountWei(quotedCents); }
+    catch { return json({ error: 'ETH/USD quote unavailable. Try again later.' }, 502); }
+  } else {
+    quote = { amountWei: calculateTokenAmountFromUsdCents(quotedCents, assetConfig.decimals).toString(), priceUsd: 1 };
+  }
+
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + ttlMs(env)).toISOString();
+  const invoiceId = `lg_${crypto.randomUUID()}`;
+  const accessToken = crypto.randomUUID();
+  const accessHash = await hashToken(accessToken);
+  // Distinguish active invoices by adding at most 99,999 wei or 0.009999 USDG.
+  const maxDust = asset === 'ETH' ? 99_999 : 9_999;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const amount = (BigInt(quote.amountWei) + BigInt(1 + randomBelow(maxDust))).toString();
+    // One SQLite write statement reserves the amount and the request key together.
+    const result = await env.PAYMENTS!.prepare(`INSERT INTO invoices (
+      invoice_id, scan_id, report_hash, idempotency_key_hash, access_token_hash, product,
+      chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at,
+      expires_at, status, fulfillment_status, updated_at, benefit_type, benefit_wallet
+    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', 'awaiting_payment', ?, ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM invoices WHERE asset = ? AND amount_wei = ? AND expires_at > ?
+      )
+      ON CONFLICT(idempotency_key_hash) DO NOTHING`).bind(
+        invoiceId, scanId, report.report_hash, idempotencyHash, accessHash, PRODUCT, CHAIN_ID,
+        asset, assetConfig.tokenContract ?? null, recipient, amount, Number(quotedCents), createdAt,
+        expiresAt, createdAt, benefit, holderWallet, asset, amount, createdAt
+      ).run();
+    if (!result.success || result.meta?.changes === undefined) {
+      return json({ error: 'Invoice creation could not be confirmed.' }, 503);
+    }
+    if (result.meta.changes === 1) {
+      return json({
+        invoiceId, scanId, product: PRODUCT, network: 'mainnet', chainId: CHAIN_ID,
+        asset, tokenContract: assetConfig.tokenContract, tokenDecimals: assetConfig.decimals,
+        recipient, amountWei: amount, amountUnits: amount, quotedUsdCents: Number(quotedCents),
+        basePriceUsdCents: Number(configuredCents), benefit, discountPercent: benefit === 'holder_discount' ? 20 : 0,
+        holderWallet: holderWallet ?? undefined, quotePriceUsd: quote.priceUsd, createdAt, expiresAt, accessToken,
+      }, 201);
+    }
+    const concurrent = await replay();
+    if (concurrent) return concurrent;
+  }
+  return json({ error: 'Could not allocate a unique invoice amount. Try again.' }, 503);
 }
 
 export async function getInvoice(request: Request, env: PaymentEnv, invoiceId: string): Promise<Response> { const disabled = failClosed(env); if (disabled) return disabled; const invoice = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, fulfilled_at, reconciled_at FROM invoices WHERE invoice_id = ?').bind(invoiceId).first<any>(); if (!invoice || !(await authorized(request, String((await env.PAYMENTS!.prepare('SELECT access_token_hash FROM invoices WHERE invoice_id = ?').bind(invoiceId).first<any>())?.access_token_hash ?? '')))) return json({ error: 'Invoice not found or authorization failed.' }, 404); return json(invoice); }

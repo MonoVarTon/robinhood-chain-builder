@@ -47,7 +47,7 @@ class FakeD1 {
         } else if (sql.includes("status='reorged'")) {
           const invoice = self.invoices.find((x) => x.invoice_id === self.bound[2]); if (invoice) Object.assign(invoice, { status: 'reorged', fulfillment_status: 'refund_manual_review', verification_reason: self.bound[0], updated_at: self.bound[1] });
         }
-        return { success: true };
+        return { success: true, meta: { changes: 1 } };
       },
     };
   }
