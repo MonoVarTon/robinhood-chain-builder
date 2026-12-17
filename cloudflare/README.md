@@ -47,3 +47,30 @@ Wrangler 4.50.0 установлен в подпроекте и использу
 После entitlement release остаются обычные эксплуатационные проверки: Wrangler local-runtime smoke, измерение CPU, обработка отказов, rollback и мониторинг payment/refund edge cases. Public beta hostname: `scan.369aether.net`.
 
 Ничего удалённо не создавать и не менять в Cloudflare, DNS, GitHub или сообществах без отдельной проверки и подтверждения точного действия. `@` и `www` домена не трогать.
+
+
+## D1 · исходная схема и обновление
+
+Для тестов используйте Node 24 LTS с поддержкой node:sqlite. С Wrangler 4.50.0 на Node 26.1 наблюдалась ошибка закрытия FileHandle при чтении SQL. Из каталога cloudflare запустите npm test. Тесты используют временную SQLite в памяти и синтетические данные.
+
+### Пустая локальная база
+
+Только для нового пустого каталога состояния. payment-schema.sql создаёт исходные reports и invoices до 0002. Файл payment-schema-migration-v2.sql здесь не нужен. Повторно запускайте только migrations apply, Wrangler хранит уже применённые имена в d1_migrations.
+
+```powershell
+$state = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+./node_modules/.bin/wrangler.cmd d1 execute PAYMENTS --local --persist-to $state --file payment-schema.sql
+if ($LASTEXITCODE) { throw 'Baseline failed' }
+./node_modules/.bin/wrangler.cmd d1 migrations apply PAYMENTS --local --persist-to $state
+```
+
+### Существующая база
+
+Сначала сверить sqlite_master, d1_migrations и PRAGMA table_info(invoices) на изолированной копии. Зафиксировать резерв, число счетов по активам и связи с отчётами. При неизвестной схеме, частично созданных столбцах, несоответствии журнала или CHECK, запрещающем ETH либо USDG, остановиться. Не переименовывать старые счета и не отмечать миграции применёнными вручную.
+
+- До v2, нет обоих scan_id и report_hash. Выполнить payment-schema-migration-v2.sql один раз. Дальше использовать журнал нумерованных миграций.
+- Оба столбца существуют. Пропустить оба исходных SQL-файла. Если token_contract уже существует, а 0002 не отмечена, требуется отдельное согласование схемы. Повторный ALTER недопустим.
+- Если 0001–0003 уже применены, следующий шаг — только 0004. Она запрещает вставку счетов с другими активами и смену актива существующего счёта. Старые строки сохраняются, обновление их статуса остаётся возможным. Различия старой схемы (nullable scan_id и report_hash) сохраняются. Не выдавать доступ по старому счёту без проверенной привязки.
+- Проверить количество строк, значения старых полей, индексы, PRAGMA foreign_key_check, PRAGMA integrity_check и повторный migrations apply. Для новой базы нужны ETH и USDG. Для теста обновления использовать tests/fixtures/legacy-invoices.sql только в одноразовом хранилище. В боевую базу тестовые записи не вносить.
+
+Порядок D1 описан в [документации Cloudflare](https://developers.cloudflare.com/d1/reference/migrations/). Публикация исходников не применяет SQL к рабочей базе.

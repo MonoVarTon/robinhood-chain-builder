@@ -1,3 +1,5 @@
+-- Fresh databases only. Apply numbered D1 migrations after this baseline.
+-- Migration 0002 owns token_contract. See README.md for legacy databases.
 CREATE TABLE IF NOT EXISTS reports (
   scan_id TEXT PRIMARY KEY,
   report_hash TEXT NOT NULL,
@@ -32,8 +34,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   fulfillment_ref TEXT,
   fulfilled_at TEXT,
   reconciled_at TEXT,
-  updated_at TEXT NOT NULL,
-  token_contract TEXT
+  updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS invoices_tx_hash_idx ON invoices(tx_hash);
 CREATE INDEX IF NOT EXISTS invoices_status_idx ON invoices(status);

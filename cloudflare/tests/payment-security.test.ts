@@ -92,6 +92,20 @@ describe('payment adversarial invariants', () => {
     assert.deepEqual(paymentAssetConfig('USDG'), { decimals: 6, tokenContract: '0x5fc5360d0400a0fd4f2af552add042d716f1d168' });
   });
 
+  it('rejects new legacy-asset invoices before creating an invoice', async () => {
+    const db = new FakeD1();
+    for (const asset of ['USDC', 'USDT']) {
+      const result = await createInvoice(new Request('https://x/api/invoices', {
+        method: 'POST',
+        headers: { 'idempotency-key': 'legacy-asset-test-' + asset, 'content-type': 'application/json' },
+        body: JSON.stringify({ scanId, asset }),
+      }), envFor(db));
+      assert.equal(result.status, 400);
+      assert.deepEqual(await result.json(), { error: 'Supported assets are ETH and USDG.' });
+    }
+    assert.equal(db.invoices.length, 0);
+  });
+
   it('binds an invoice to the first submitted transaction hash', () => {
     assert.equal(invoiceTransactionConflict(undefined, txHash), false);
     assert.equal(invoiceTransactionConflict(null, txHash), false);
