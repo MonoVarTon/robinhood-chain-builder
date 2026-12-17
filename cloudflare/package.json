@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "build:assets": "node scripts/build-assets.mjs",
-    "typecheck": "node ../node_modules/typescript/bin/tsc --noEmit",
+    "typecheck": "tsc --noEmit",
     "dev": "wrangler dev",
-    "test": "node ../node_modules/tsx/dist/cli.mjs --test tests/worker.test.ts tests/ai-review.test.ts tests/deep-analysis.test.ts tests/payment-security.test.ts tests/holder-entitlement.test.ts"
+    "test": "tsx --test tests/worker.test.ts tests/ai-review.test.ts tests/deep-analysis.test.ts tests/payment-security.test.ts tests/holder-entitlement.test.ts"
   },
   "dependencies": {
     "@metamask/connect-evm": "^2.1.1",
@@ -14,7 +14,11 @@
     "viem": "2.58.8"
   },
   "devDependencies": {
-    "wrangler": "4.50.0"
+    "wrangler": "4.50.0",
+    "@types/node": "26.6.11",
+    "esbuild": "0.25.4",
+    "tsx": "4.23.15",
+    "typescript": "5.7.3"
   },
   "overrides": {
     "ws": "8.23.1"

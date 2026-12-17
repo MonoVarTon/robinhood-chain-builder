@@ -54,13 +54,21 @@ This is not an automated smart-contract audit, exploit detector, rug-pull detect
 
 Always verify current network and payment configuration from the deployed application and official network documentation before integrating.
 
+## Reproduce a historical snapshot
+
+This example uses our own 369 Aether token. It reproduces one observation and does not assess contract safety.
+
+1. Use a Robinhood Chain mainnet RPC with historical state. Check that `eth_chainId` returns `0x1237` (4663).
+2. Call `eth_getCode` with `["0xde4a70d9c0d0623cf8784e671e2c8e756508d211", "0x85b7098"]` for block 140210328. Stop on an RPC error or empty code.
+3. Remove the `0x` prefix, decode the hex to bytes and calculate SHA-256 over the bytes. The expected digest is `26435589301706b0d67c1478eb1437130672ce6409309f2922528bf37a8fa5b9`.
+
 ## Local development
 
 The production Worker lives in `cloudflare/` and uses Wrangler. From the repository root:
 
 ```powershell
 cd cloudflare
-npm install
+npm ci --ignore-scripts --no-audit --no-fund
 npm run build:assets
 npm run typecheck
 npm test
