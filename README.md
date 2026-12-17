@@ -54,11 +54,37 @@ This is not an automated smart-contract audit, exploit detector, rug-pull detect
 
 Always verify current network and payment configuration from the deployed application and official network documentation before integrating.
 
+## Check a contract at a recent Robinhood Chain block
+
+What did the RPC return for this contract at a particular block? This read-only example uses our own 369 Aether token and PowerShell 7.2 or later. It requires no wallet or signature.
+
+```powershell
+#requires -Version 7.2
+function Read-ScanRpc([string]$Method, [array]$Arguments) {
+    $body = @{ jsonrpc = '2.0'; id = 1; method = $Method; params = $Arguments } | ConvertTo-Json -Depth 5
+    $reply = Invoke-RestMethod -Uri 'https://rpc.mainnet.chain.robinhood.com' -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 10 -ErrorAction Stop
+    if ($reply.error -or $null -eq $reply.result) { throw "RPC failed for $Method" }
+    return $reply.result
+}
+
+$token = '0xde4a70d9c0d0623cf8784e671e2c8e756508d211'
+if ((Read-ScanRpc 'eth_chainId' @()) -ne '0x1237') { throw 'Unexpected chain' }
+$block = Read-ScanRpc 'eth_blockNumber' @()
+if ($block -notmatch '^0x[0-9a-f]+$') { throw 'Invalid block number' }
+$code = Read-ScanRpc 'eth_getCode' @($token, $block)
+if ($code -notmatch '^0x([a-f0-9]{2})+$') { throw 'Invalid or empty code' }
+$bytes = [Convert]::FromHexString($code.Substring(2))
+$digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+[pscustomobject]@{ Block = $block; Contract = $token; Bytes = $bytes.Length; SHA256 = $digest } | Format-List
+```
+
+Save the block number with the digest. To compare providers, repeat the same read on chain 4663 at that exact block while both providers retain its state. The latest block can change during a reorg. A matching SHA-256 covers only the returned runtime bytes. It cannot establish who can upgrade a proxy, change permissions or move liquidity.
+
 ## Reproduce a historical snapshot
 
 This example uses our own 369 Aether token. It reproduces one observation and does not assess contract safety.
 
-1. Use a Robinhood Chain mainnet RPC with historical state. Check that `eth_chainId` returns `0x1237` (4663).
+1. Use a Robinhood Chain mainnet RPC with historical state for this block. If your provider has pruned it, try the recent-block example above instead of comparing a different block to this digest. Check that `eth_chainId` returns `0x1237` (4663).
 2. Call `eth_getCode` with `["0xde4a70d9c0d0623cf8784e671e2c8e756508d211", "0x85b7098"]` for block 140210328. Stop on an RPC error or empty code.
 3. Remove the `0x` prefix, decode the hex to bytes and calculate SHA-256 over the bytes. The expected digest is `26435589301706b0d67c1478eb1437130672ce6409309f2922528bf37a8fa5b9`.
 

@@ -71,11 +71,11 @@ function holderRpc(rawBalance: bigint, earlierBalance: bigint = rawBalance) {
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 
-function rpcFetch(blockNumber = '0x10', receipt: any = { status: '0x1', blockNumber: '0xf', blockHash: `0x${'c'.repeat(64)}`, logs: [] }) {
+function rpcFetch(blockNumber = '0x10', receipt: any = { transactionHash: txHash, status: '0x1', blockNumber: '0xf', blockHash: `0x${'c'.repeat(64)}`, logs: [] }) {
   globalThis.fetch = (async (input: any, init?: any) => {
     const body = JSON.parse(String(init?.body ?? '{}'));
     if (String(input).includes('coinbase')) return new Response(JSON.stringify({ data: { amount: '1000' } }), { status: 200 });
-    const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? blockNumber : body.method === 'eth_getTransactionByHash' ? { to: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', value: '29000000000000000' } : receipt;
+    const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? blockNumber : body.method === 'eth_getTransactionByHash' ? { to: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', hash: txHash, blockHash: '0x' + 'c'.repeat(64), blockNumber: '0xf', value: '0x' + (29000000000000000n).toString(16) } : body.method === 'eth_getBlockByNumber' ? { hash: receipt.blockHash, number: receipt.blockNumber, timestamp: '0x' + Math.floor(Date.now()/1000).toString(16) } : receipt;
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
   }) as typeof fetch;
 }
@@ -204,14 +204,14 @@ describe('payment adversarial invariants', () => {
   });
 
   const expiredEthInvoice = async (db: FakeD1, id: string, expiredMsAgo: number) => {
-    db.invoices.push({ invoice_id: id, scan_id: scanId, access_token_hash: await hashValue('secret'), expires_at: new Date(Date.now() - expiredMsAgo).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: null });
+    db.invoices.push({ invoice_id: id, scan_id: scanId, created_at: new Date(Date.now() - 900_000).toISOString(), access_token_hash: await hashValue('secret'), expires_at: new Date(Date.now() - expiredMsAgo).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: null });
   };
   const verifyReq = (id: string) => new Request('https://x/api/payments/verify', { method: 'POST', headers: { authorization: 'Bearer secret' }, body: JSON.stringify({ invoiceId: id, txHash }) });
-  const chainFetch = (blockTimestampSec: number) => { globalThis.fetch = (async (_input: any, init?: any) => { const body = JSON.parse(String(init?.body ?? '{}')); const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? '0x20' : body.method === 'eth_getTransactionByHash' ? { to: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', value: '29000000000000000' } : body.method === 'eth_getBlockByNumber' ? { timestamp: `0x${blockTimestampSec.toString(16)}` } : { status: '0x1', blockNumber: '0xf', blockHash: `0x${'c'.repeat(64)}`, logs: [] }; return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 }); }) as typeof fetch; };
+  const chainFetch = (blockTimestampSec: number) => { globalThis.fetch = (async (_input: any, init?: any) => { const body = JSON.parse(String(init?.body ?? '{}')); const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? '0x20' : body.method === 'eth_getTransactionByHash' ? { to: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', hash: txHash, blockHash: '0x' + 'c'.repeat(64), blockNumber: '0xf', value: '0x' + (29000000000000000n).toString(16) } : body.method === 'eth_getBlockByNumber' ? { hash: '0x' + 'c'.repeat(64), number: '0xf', timestamp: `0x${blockTimestampSec.toString(16)}` } : { transactionHash: txHash, status: '0x1', blockNumber: '0xf', blockHash: `0x${'c'.repeat(64)}`, logs: [] }; return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 }); }) as typeof fetch; };
 
   it('rejects verification for an unknown/unauthorised invoice before touching the RPC', async () => {
     const db = new FakeD1();
-    db.invoices.push({ invoice_id: 'lg_expired', scan_id: scanId, access_token_hash: '', expires_at: new Date(Date.now() - 1000).toISOString(), tx_hash: null, chain_id: 4663 });
+    db.invoices.push({ invoice_id: 'lg_expired', scan_id: scanId, created_at: new Date(Date.now() - 900_000).toISOString(), access_token_hash: '', expires_at: new Date(Date.now() - 1000).toISOString(), tx_hash: null, chain_id: 4663 });
     const response = await verifyPayment(verifyReq('lg_expired'), envFor(db));
     assert.equal(response.status, 404);
   });
@@ -260,14 +260,14 @@ describe('payment adversarial invariants', () => {
 
   it('rejects duplicate transaction hashes and does not overwrite another invoice', async () => {
     const db = new FakeD1();
-    db.invoices.push({ invoice_id: 'lg_other', scan_id: scanId, access_token_hash: 'x', tx_hash: txHash });
+    db.invoices.push({ invoice_id: 'lg_other', scan_id: scanId, created_at: new Date(Date.now() - 900_000).toISOString(), access_token_hash: 'x', tx_hash: txHash });
     assert.equal(invoiceTransactionConflict(txHash, txHash), false);
     assert.equal(db.invoices.filter((x) => x.tx_hash === txHash).length, 1);
   });
 
   it('classifies insufficient confirmations as awaiting_confirmations', async () => {
     const db = new FakeD1();
-    db.invoices.push({ invoice_id: 'lg_confirm', scan_id: scanId, access_token_hash: '', expires_at: new Date(Date.now() + 60000).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: null });
+    db.invoices.push({ invoice_id: 'lg_confirm', scan_id: scanId, created_at: new Date(Date.now() - 900_000).toISOString(), access_token_hash: '', expires_at: new Date(Date.now() + 60000).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: null });
     db.invoices[0].access_token_hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('secret'))) ].map((x) => x.toString(16).padStart(2, '0')).join('');
     rpcFetch('0xf');
     const response = await verifyPayment(new Request('https://x/api/payments/verify', { method: 'POST', headers: { authorization: 'Bearer secret' }, body: JSON.stringify({ invoiceId: 'lg_confirm', txHash }) }), envFor(db));
@@ -288,7 +288,7 @@ describe('payment adversarial invariants', () => {
 
   it('transitions an observed invoice to reorged when its canonical block changes', async () => {
     const db = new FakeD1();
-    db.invoices.push({ invoice_id: 'lg_reorg', scan_id: scanId, access_token_hash: '', expires_at: new Date(Date.now() + 60000).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: txHash, observed_block_hash: `0x${'d'.repeat(64)}`, status: 'confirmed' });
+    db.invoices.push({ invoice_id: 'lg_reorg', scan_id: scanId, created_at: new Date(Date.now() - 900_000).toISOString(), access_token_hash: '', expires_at: new Date(Date.now() + 60000).toISOString(), chain_id: 4663, asset: 'ETH', recipient: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', amount_wei: '29000000000000000', token_contract: null, tx_hash: txHash, observed_block_hash: `0x${'d'.repeat(64)}`, status: 'confirmed' });
     db.invoices[0].access_token_hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('secret'))) ].map((x) => x.toString(16).padStart(2, '0')).join('');
     rpcFetch('0x20');
     const response = await verifyPayment(new Request('https://x/api/payments/verify', { method: 'POST', headers: { authorization: 'Bearer secret' }, body: JSON.stringify({ invoiceId: 'lg_reorg', txHash }) }), envFor(db));

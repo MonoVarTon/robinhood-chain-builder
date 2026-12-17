@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { createInvoice, type PaymentEnv } from '../src/payment-api.js';
+import { getPaidReport, verifyPayment, createInvoice, type PaymentEnv } from '../src/payment-api.js';
 
 const scanId = 'scan_12345678-1234-1234-1234-123456789012';
 const recipient = '0x' + 'Ab'.repeat(20);
@@ -14,7 +14,7 @@ const key = 'test-invoice-key-0001';
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const sql = (name: string) => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unknown) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(sql('payment-schema.sql'));
@@ -25,6 +25,7 @@ function fixture(t: TestContext) {
   db.prepare("INSERT INTO holder_proofs VALUES (?, ?, '2099-01-01', '2026-01-01')").run(digest(proof), holder);
 
   const settings = { price: '3000.00', unavailable: false, calls: 0, history: true, rpcDown: false };
+  const hooks: { afterRead?: (query: string) => void } = {};
   const unexpected: string[] = [];
   const blocks: string[] = [];
   t.after(() => assert.deepEqual(unexpected, []));
@@ -37,6 +38,7 @@ function fixture(t: TestContext) {
     if (url === 'https://rpc.invalid' && init.method === 'POST') {
       if (settings.rpcDown) return new Response('', { status: 503 });
       const { method, params } = JSON.parse(String(init.body));
+      if (rpc) return Response.json({ result: rpc(method, params) });
       if (method === 'eth_chainId') return Response.json({ result: '0x1237' });
       if (method === 'eth_blockNumber') return Response.json({ result: '0x2710' });
       if (method === 'eth_call') {
@@ -59,7 +61,7 @@ function fixture(t: TestContext) {
       let args: SQLInputValue[] = [];
       return {
         bind(...values) { args = values as SQLInputValue[]; return this; },
-        async first<T>() { return (statement.get(...args) ?? null) as T | null; },
+        async first<T>() { const row = statement.get(...args); hooks.afterRead?.(query); return (row ?? null) as T | null; },
         async run() { return { success: true, meta: { changes: Number(statement.run(...args).changes) } }; },
       };
     } },
@@ -70,7 +72,7 @@ function fixture(t: TestContext) {
       body: JSON.stringify({ scanId: scan, asset, ...(discount ? { benefit: 'holder_discount', holderProof: proof } : {}) }),
     }), env);
   const rows = () => db.prepare('SELECT * FROM invoices').all();
-  return { issue, env, rows, blocks, settings, db, random };
+  return { hooks, issue, env, rows, blocks, settings, db, random };
 }
 
 for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
@@ -227,4 +229,155 @@ test('does not invent a base price if two prices round to the same holder quote'
   const replay = await (await issue('USDG',true)).json() as Record<string,unknown>;
   assert.equal(replay.quotedUsdCents,2322);
   assert.ok(!('basePriceUsdCents' in replay));
+});
+
+const txHash = '0x' + 'a'.repeat(64);
+const otherHash = '0x' + 'b'.repeat(64);
+const blockHash = '0x' + 'c'.repeat(64);
+const hex = (x: bigint | number) => '0x' + x.toString(16);
+
+async function payment(t: TestContext, asset = 'ETH') {
+  const calls: string[] = [];
+  const responses: Record<string, any> = { eth_chainId: '0x1237', eth_blockNumber: '0x11' };
+  const context = fixture(t, (method, params) => {
+    calls.push(method);
+    const result = responses[method];
+    return typeof result === 'function' ? result(params) : result;
+  });
+  const bill = await (await context.issue(asset)).json() as any;
+  const token = asset === 'USDG';
+  const amount = BigInt(bill.amountUnits);
+  const block = { hash: blockHash, number: '0x10', timestamp: hex(Math.ceil(Date.parse(bill.createdAt) / 1000)) };
+  const tx = { hash: txHash, blockHash, blockNumber: block.number, chainId: '0x1237',
+    to: token ? usdg : bill.recipient, value: token ? '0x0' : hex(amount) };
+  const log = { address: usdg, transactionHash: txHash, blockHash, removed: false,
+    topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+      '0x' + '0'.repeat(24) + '1'.repeat(40), '0x' + '0'.repeat(24) + bill.recipient.slice(2)],
+    data: '0x' + amount.toString(16).padStart(64,'0') };
+  const receipt = { transactionHash: txHash, status: '0x1', blockNumber: block.number, blockHash, logs: token ? [log] : [] };
+  Object.assign(responses, { eth_getTransactionByHash: tx, eth_getTransactionReceipt: receipt, eth_getBlockByNumber: block });
+  const headers = { authorization: 'Bearer ' + bill.accessToken };
+  const verify = (hash = txHash) => verifyPayment(new Request('https://local.invalid/verify', {
+    method: 'POST', headers, body: JSON.stringify({ invoiceId: bill.invoiceId, txHash: hash }),
+  }), context.env);
+  const report = () => getPaidReport(new Request('https://local.invalid/report', { headers }), context.env, scanId);
+  return { ...context, calls, responses, bill, tx, receipt, log, block, verify, report };
+}
+
+for (const asset of ['ETH', 'USDG']) {
+  test(asset + ' waits for a receipt, counts 0/1/2, preserves delivery on retry', async t => {
+    const p = await payment(t, asset);
+    p.responses.eth_getTransactionReceipt = null;
+    assert.equal((await p.verify()).status, 202);
+    assert.equal(p.rows()[0].tx_hash, null);
+    p.responses.eth_getTransactionReceipt = p.receipt;
+    for (const depth of [0,1,2]) {
+      p.responses.eth_blockNumber = hex(15 + depth);
+      const result = await p.verify();
+      assert.equal(result.status, depth < 2 ? 202 : 200);
+      assert.equal((await result.json() as any).confirmations, depth);
+      if (depth < 2) assert.notEqual((await p.report()).status, 200);
+    }
+    assert.equal((await p.report()).status, 200);
+    const ref = p.rows()[0].fulfillment_ref;
+    assert.ok(ref);
+    assert.equal((await p.verify()).status, 200);
+    assert.equal(p.rows()[0].fulfillment_status, 'delivered');
+    assert.equal((await (await p.report()).json() as any).redelivered, true);
+    assert.equal(p.rows()[0].fulfillment_ref, ref);
+    assert.equal(p.calls.filter(x => x === 'eth_getTransactionReceipt').length, 5);
+    assert.equal((await p.verify(otherHash)).status, 409);
+  });
+
+  for (const loss of ['transaction', 'receipt', 'block']) test(asset + ' stops after loss of ' + loss, async t => {
+    const p = await payment(t, asset);
+    assert.equal((await p.verify()).status, 200);
+    if (loss === 'transaction') p.responses.eth_getTransactionByHash = null;
+    if (loss === 'receipt') p.responses.eth_getTransactionReceipt = null;
+    if (loss === 'block') p.block.hash = otherHash;
+    assert.equal((await p.verify()).status, 409);
+    assert.equal(p.rows()[0].status, 'reorged');
+    assert.notEqual((await p.report()).status, 200);
+    p.responses.eth_getTransactionByHash = p.tx;
+    p.responses.eth_getTransactionReceipt = p.receipt;
+    p.block.hash = blockHash;
+    assert.equal((await p.verify()).status, 409);
+  });
+}
+
+type Sample = Awaited<ReturnType<typeof payment>>;
+const invalid: Record<string, (p: Sample) => void> = {
+  network: p => p.responses.eth_chainId = '0x1',
+  chain: p => p.tx.chainId = '0x1',
+  recipient: p => p.tx.to = usdg,
+  amount: p => p.tx.value = '0x1',
+  failed: p => p.receipt.status = '0x0',
+  transaction: p => p.tx.hash = otherHash,
+  receipt: p => p.receipt.transactionHash = otherHash,
+  block: p => p.block.hash = otherHash,
+  height: p => p.tx.blockNumber = '0x11',
+  old: p => p.block.timestamp = '0x1',
+  late: p => p.block.timestamp = hex(Math.ceil(Date.parse(p.bill.expiresAt)/1000)),
+  'USDG asset': p => p.log.address = recipient,
+  'USDG removed': p => p.log.removed = true,
+  'USDG amount': p => p.log.data = '0x' + '1'.repeat(64),
+  'USDG recipient': p => p.log.topics[2] = p.log.topics[1],
+  'USDG foreign log': p => p.log.transactionHash = otherHash,
+  'USDG missing event': p => p.receipt.logs = [],
+};
+for (const [name, change] of Object.entries(invalid)) test('rejects invalid ' + name, async t => {
+  const p = await payment(t, name.startsWith('USDG') ? 'USDG' : 'ETH');
+  change(p);
+  assert.ok((await p.verify()).status >= 400);
+  assert.notEqual((await p.report()).status, 200);
+  assert.equal(p.rows()[0].tx_hash, null);
+});
+
+test('two valid concurrent hashes cannot replace each other', async t => {
+  const p = await payment(t);
+  p.responses.eth_getTransactionByHash = ([hash]: string[]) => ({ ...p.tx, hash });
+  p.responses.eth_getTransactionReceipt = ([hash]: string[]) => ({ ...p.receipt, transactionHash: hash });
+  const results = await Promise.all([p.verify(), p.verify(otherHash)]);
+  assert.deepEqual(results.map(x => x.status).sort(), [200,409]);
+  assert.equal(p.rows()[0].tx_hash, results[0].ok ? txHash : otherHash);
+});
+
+test('another invoice cannot reuse a recorded hash', async t => {
+  const p = await payment(t);
+  p.random.value = 42;
+  const other = await (await p.issue('ETH', false, 'second-invoice-test')).json() as any;
+  p.db.prepare('UPDATE invoices SET tx_hash=? WHERE invoice_id=?').run(txHash, other.invoiceId);
+  assert.equal((await p.verify()).status, 409);
+  assert.notEqual((await p.report()).status, 200);
+});
+
+test('RPC failures never expose internal errors', async t => {
+  const p = await payment(t);
+  p.responses.eth_chainId = () => { throw new Error('private diagnostic'); };
+  const response = await p.verify();
+  assert.equal(response.status, 502);
+  assert.doesNotMatch(await response.text(), /private diagnostic/);
+});
+
+test('recheck cannot release a manual hold', async t => {
+  const p = await payment(t);
+  p.db.exec("UPDATE invoices SET status='mismatch', fulfillment_status='manual_review'");
+  assert.equal((await p.verify()).status, 409);
+  assert.equal(p.rows()[0].fulfillment_status, 'manual_review');
+});
+
+test('a late verification can recover an expired invoice mined on time', async t => {
+  const p = await payment(t);
+  p.db.exec("UPDATE invoices SET status='expired', fulfillment_status='manual_review'");
+  assert.equal((await p.verify()).status, 200);
+});
+
+test('recheck delivery after a reorg during report loading', async t => {
+  const p = await payment(t);
+  assert.equal((await p.verify()).status, 200);
+  assert.equal((await p.report()).status, 200);
+  p.hooks.afterRead = query => {
+    if (query.includes('FROM reports')) p.db.exec("UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review'");
+  };
+  assert.equal((await p.report()).status, 409);
 });

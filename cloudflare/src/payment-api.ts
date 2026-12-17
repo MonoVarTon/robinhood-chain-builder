@@ -185,39 +185,117 @@ export async function getInvoice(request: Request, env: PaymentEnv, invoiceId: s
 export async function verifyPayment(request: Request, env: PaymentEnv): Promise<Response> {
   const disabled = failClosed(env); if (disabled) return disabled; const raw = await request.text(); if (raw.length > 4096) return json({ error: 'Request body is too large.' }, 413); const body = await (async () => { try { return JSON.parse(raw) as { invoiceId?: unknown; txHash?: unknown }; } catch { return null; } })(); if (!body || typeof body.invoiceId !== 'string' || typeof body.txHash !== 'string' || !HEX_HASH.test(body.txHash)) return json({ error: 'invoiceId and a 32-byte transaction hash are required.' }, 400);
   const invoice = await env.PAYMENTS!.prepare('SELECT * FROM invoices WHERE invoice_id = ?').bind(body.invoiceId).first<any>(); if (!invoice || !(await authorized(request, String(invoice.access_token_hash)))) return json({ error: 'Invoice not found or authorization failed.' }, 404); if (invoice.chain_id !== undefined && Number(invoice.chain_id) !== CHAIN_ID) return json({ error: 'Invoice chain configuration is invalid.' }, 409); if (invoiceTransactionConflict(invoice.tx_hash, body.txHash)) return json({ error: 'Invoice is already bound to another transaction.' }, 409);
-  const invoiceExpired = Date.now() >= Date.parse(invoice.expires_at); const markExpired = async () => { await env.PAYMENTS!.prepare("UPDATE invoices SET status='expired', fulfillment_status='manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?").bind('Payment was not included before the invoice expired.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'expired' }, 402); };
+  const id = body.invoiceId;
+  const hash = body.txHash.toLowerCase();
+  const db = env.PAYMENTS!;
+  const conflict = () => json({ status: 'error', reason: 'Invoice changed or payment already used. Refresh the invoice.' }, 409);
+  const unavailable = () => json({ status: 'error', reason: 'On-chain verification unavailable. Retry later.' }, 502);
+  const recoverableExpiry = invoice.status === 'expired' && !invoice.reconciled_at && !invoice.tx_hash;
+  if (invoice.status === 'reorged' || invoice.fulfillment_status === 'refund_manual_review'
+    || (invoice.fulfillment_status === 'manual_review' && !recoverableExpiry)) return conflict();
+  const observed = Boolean(invoice.observed_block_hash || invoice.status === 'confirmed');
+  const created = Date.parse(invoice.created_at);
+  const expires = Date.parse(invoice.expires_at);
+  if (!(expires > created) || invoice.chain_id !== CHAIN_ID) return conflict();
+  // Compare the snapshot read before RPC calls. A stale verifier must not overwrite another decision.
+  const guard = ' AND status=? AND fulfillment_status=? AND tx_hash IS ? AND observed_block_hash IS ? AND confirmations IS ?';
+  const snapshot = [invoice.status, invoice.fulfillment_status, invoice.tx_hash, invoice.observed_block_hash, invoice.confirmations];
+  const review = async (reorg: boolean) => {
+    const reason = reorg ? 'Canonical payment changed. Manual review required.' : 'Payment was not included before expiry.';
+    const query = reorg
+      ? "UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?"
+      : "UPDATE invoices SET status='expired', fulfillment_status='manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?";
+    const result = await db.prepare(query + guard).bind(reason, new Date().toISOString(), id, ...snapshot).run();
+    if (!result.success || result.meta?.changes !== 1) return conflict();
+    return json({ status: reorg ? 'reorged' : 'expired', reason }, reorg ? 409 : 402);
+  };
+  const pending = () => json({ status: 'pending', reason: 'Waiting for transaction inclusion.' }, 202);
+  const same = (actual: unknown, expected: string) => typeof actual === 'string' && actual.toLowerCase() === expected.toLowerCase();
+  const quantity = (value: unknown) => typeof value === 'string' && /^0x[0-9a-f]+$/i.test(value);
   try {
-    const chain = await rpc(env, 'eth_chainId', []); if (BigInt(chain) !== BigInt(CHAIN_ID)) throw new Error('Unexpected Robinhood Chain ID');
-    const tx = await rpc(env, 'eth_getTransactionByHash', [body.txHash]); if (!tx) { if (invoiceExpired) return markExpired(); return json({ status: 'pending', reason: 'Transaction not indexed yet.' }, 202); }
-    const asset = invoice.asset as PaymentAsset; const config = paymentAssetConfig(asset); if (!config || typeof invoice.recipient !== 'string' || !HEX_ADDRESS.test(invoice.recipient) || !/^[0-9]+$/.test(String(invoice.amount_wei))) return json({ status: 'error', reason: 'Invoice payment configuration is invalid.' }, 500); if (config.tokenContract && String(invoice.token_contract ?? '').toLowerCase() !== config.tokenContract.toLowerCase()) return json({ status: 'error', reason: 'Invoice token configuration is invalid.' }, 500); const expectedRecipient = invoice.recipient.toLowerCase(); const expectedAmount = String(invoice.amount_wei); let validTransfer = false;
-    if (asset === 'ETH') { const to = typeof tx.to === 'string' ? tx.to.toLowerCase() : ''; const value = typeof tx.value === 'string' ? BigInt(tx.value).toString() : ''; validTransfer = HEX_ADDRESS.test(to) && to === expectedRecipient && value === expectedAmount; }
-    else {
-      const tokenContract = typeof invoice.token_contract === 'string' ? invoice.token_contract.toLowerCase() : ''; const txTo = typeof tx.to === 'string' ? tx.to.toLowerCase() : ''; const receiptForLogs = await rpc(env, 'eth_getTransactionReceipt', [body.txHash]);
-      const logs = Array.isArray(receiptForLogs?.logs) ? receiptForLogs.logs : [];
-      validTransfer = txTo === tokenContract && /^0x0+$/i.test(String(tx.value ?? '0x0')) && logs.some((log: any) => {
-        const topics = log?.topics; if (String(log?.address ?? '').toLowerCase() !== tokenContract || !Array.isArray(topics) || topics.length < 3 || String(topics[0]).toLowerCase() !== TRANSFER_TOPIC) return false;
-        const to = `0x${String(topics[2]).slice(-40)}`.toLowerCase(); const value = typeof log.data === 'string' && /^0x[0-9a-f]+$/i.test(log.data) ? BigInt(log.data).toString() : ''; return to === expectedRecipient && value === expectedAmount;
-      });
+    const chain = await rpc(env, 'eth_chainId', []);
+    if (!quantity(chain) || BigInt(chain) !== BigInt(CHAIN_ID)) return unavailable();
+    const tx = await rpc(env, 'eth_getTransactionByHash', [hash]);
+    if (!tx) {
+      if (observed) return await review(true);
+      return Date.now() >= expires ? await review(false) : pending();
     }
-    if (!validTransfer) { await env.PAYMENTS!.prepare("UPDATE invoices SET status='mismatch', fulfillment_status='manual_review', tx_hash=?, verification_reason=?, updated_at=? WHERE invoice_id=?").bind(body.txHash.toLowerCase(), 'Asset contract, recipient, exact amount, or Transfer event mismatch.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'mismatch', reason: 'Asset contract, recipient, exact amount, or Transfer event mismatch.' }, 402); }
-    const receipt = await rpc(env, 'eth_getTransactionReceipt', [body.txHash]); if (!receipt) { if (invoice.observed_block_hash || invoice.status === 'confirmed') { await env.PAYMENTS!.prepare("UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?").bind('Previously observed receipt is no longer canonical; manual review required.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'reorged', reason: 'Canonical receipt disappeared; manual review required.' }, 409); } return json({ status: 'pending', reason: 'Waiting for a canonical transaction receipt.' }, 202); }
-    if (invoice.observed_block_hash && receipt.blockHash && invoice.observed_block_hash.toLowerCase() !== String(receipt.blockHash).toLowerCase()) { await env.PAYMENTS!.prepare("UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review', verification_reason=?, updated_at=? WHERE invoice_id=?").bind('Canonical block changed after reorg.', new Date().toISOString(), body.invoiceId).run(); return json({ status: 'reorged', reason: 'Canonical block changed; manual review required.' }, 409); }
-    if (String(receipt.status).toLowerCase() !== '0x1') return json({ status: 'error', reason: 'Transaction receipt failed.' }, 400); if (invoiceExpired) { const paidBlock = await rpc(env, 'eth_getBlockByNumber', [receipt.blockNumber, false]); const paidAtMs = Number.parseInt(String(paidBlock?.timestamp ?? '0x0'), 16) * 1000; if (!Number.isFinite(paidAtMs) || paidAtMs <= 0 || paidAtMs >= Date.parse(invoice.expires_at)) return markExpired(); } const currentBlock = BigInt(await rpc(env, 'eth_blockNumber', [])); const includedBlock = BigInt(receipt.blockNumber); const depth = Number(currentBlock >= includedBlock ? currentBlock - includedBlock + 1n : 0n); const required = confirmationsRequired(env); const confirmed = depth >= required; const duplicate = await env.PAYMENTS!.prepare('SELECT invoice_id FROM invoices WHERE tx_hash = ? AND invoice_id <> ?').bind(body.txHash.toLowerCase(), body.invoiceId).first(); if (duplicate) return json({ status: 'error', reason: 'Transaction hash was already used.' }, 409); const status = confirmed ? 'confirmed' : 'awaiting_confirmations'; await env.PAYMENTS!.prepare('UPDATE invoices SET status=?, tx_hash=?, observed_block_hash=?, confirmations=?, verification_reason=?, fulfillment_status=?, updated_at=? WHERE invoice_id=?').bind(status, body.txHash.toLowerCase(), receipt.blockHash ?? null, depth, `${depth}/${required} confirmations`, confirmed ? 'ready' : 'awaiting_confirmations', new Date().toISOString(), body.invoiceId).run(); return json({ status, fulfillmentStatus: confirmed ? 'ready' : 'awaiting_confirmations', confirmations: depth, requiredConfirmations: required, asset, tokenContract: invoice.token_contract ?? undefined, recipient: invoice.recipient, amountWei: invoice.amount_wei, amountUnits: invoice.amount_wei, observedBlockHash: receipt.blockHash, reason: `${depth}/${required} confirmations` }, confirmed ? 200 : 202);
-  } catch (error) { return json({ status: 'error', reason: error instanceof Error ? error.message : 'On-chain verification failed.' }, 502); }
+    if (!same(tx.hash, hash) || (tx.chainId != null && (!quantity(tx.chainId) || BigInt(tx.chainId) !== BigInt(CHAIN_ID)))) return unavailable();
+
+    // Use the very same receipt for inclusion, success and ERC-20 logs.
+    const receipt = await rpc(env, 'eth_getTransactionReceipt', [hash]);
+    if (!receipt) return observed ? await review(true) : pending();
+    if (!same(receipt.transactionHash, hash) || !HEX_HASH.test(receipt.blockHash) || !quantity(receipt.blockNumber)) return unavailable();
+    if (observed && !same(invoice.observed_block_hash, receipt.blockHash)) return await review(true);
+    if (!same(tx.blockHash, receipt.blockHash) || !same(tx.blockNumber, receipt.blockNumber)) return unavailable();
+    const block = await rpc(env, 'eth_getBlockByNumber', [receipt.blockNumber, false]);
+    if (!block || !same(block.hash, receipt.blockHash)) return observed ? await review(true) : conflict();
+    if (!same(block.number, receipt.blockNumber) || !quantity(block.timestamp)) return unavailable();
+    if (receipt.status !== '0x1') return json({ status: 'error', reason: 'Transaction failed.' }, 400);
+
+    const paidAt = Number(BigInt(block.timestamp)) * 1000;
+    if (!Number.isSafeInteger(paidAt) || paidAt <= 0) return unavailable();
+    // Block timestamps have second resolution. Do not reject a payment in the issue second.
+    if (paidAt < Math.floor(created / 1000) * 1000) return conflict();
+    if (paidAt >= expires) return observed ? await review(true) : await review(false);
+
+    const asset = invoice.asset as PaymentAsset;
+    const config = paymentAssetConfig(asset);
+    if (!config || !HEX_ADDRESS.test(invoice.recipient) || /^0x0{40}$/i.test(invoice.recipient)
+      || !/^[1-9][0-9]*$/.test(invoice.amount_wei)) return conflict();
+    const token = config.tokenContract;
+    if (token ? !same(invoice.token_contract, token) : invoice.token_contract != null) return conflict();
+    const amount = BigInt(invoice.amount_wei);
+    const recipientTopic = '0x' + '0'.repeat(24) + invoice.recipient.slice(2).toLowerCase();
+    const valid = quantity(tx.value) && (token
+      ? same(tx.to, token) && BigInt(tx.value) === 0n && Array.isArray(receipt.logs) &&
+        receipt.logs.some((log: any) => same(log?.address, token) && (log.removed === undefined || log.removed === false)
+          && same(log.transactionHash, hash) && same(log.blockHash, receipt.blockHash)
+          && Array.isArray(log.topics) && log.topics.length === 3 && same(log.topics[0], TRANSFER_TOPIC)
+          && HEX_HASH.test(log.topics[1]) && same(log.topics[2], recipientTopic)
+          && HEX_HASH.test(log.data) && BigInt(log.data) === amount)
+      : same(tx.to, invoice.recipient) && BigInt(tx.value) === amount);
+    // A typo must not consume another customer's transaction or lock this invoice.
+    if (!valid) return json({ status: 'mismatch', reason: 'Asset, recipient, amount or Transfer event mismatch.' }, 402);
+
+    const head = await rpc(env, 'eth_blockNumber', []);
+    if (!quantity(head)) return unavailable();
+    const depth = Math.max(0, Number(BigInt(head) - BigInt(receipt.blockNumber) + 1n));
+    if (!Number.isSafeInteger(depth)) return unavailable();
+    const required = confirmationsRequired(env);
+    const confirmed = depth >= required;
+    if (!confirmed && invoice.status === 'confirmed') return await review(true);
+    const status = confirmed ? 'confirmed' : 'awaiting_confirmations';
+    const fulfillment = invoice.fulfillment_status === 'delivered' ? 'delivered' : confirmed ? 'ready' : 'awaiting_confirmations';
+    const reason = `${depth}/${required} confirmations`;
+    const query = 'UPDATE invoices SET status=?, tx_hash=?, observed_block_hash=?, confirmations=?, verification_reason=?, fulfillment_status=?, updated_at=? WHERE invoice_id=?'
+      + guard + ' AND NOT EXISTS (SELECT 1 FROM invoices WHERE tx_hash=? AND invoice_id<>?)';
+    const result = await db.prepare(query).bind(status, hash, receipt.blockHash, depth, reason, fulfillment,
+      new Date().toISOString(), id, ...snapshot, hash, id).run();
+    if (!result.success || result.meta?.changes !== 1) return conflict();
+    return json({ status, fulfillmentStatus: fulfillment, confirmations: depth, requiredConfirmations: required,
+      asset, tokenContract: token, recipient: invoice.recipient, amountWei: invoice.amount_wei,
+      amountUnits: invoice.amount_wei, observedBlockHash: receipt.blockHash, reason }, confirmed ? 200 : 202);
+  } catch { return unavailable(); }
 }
 
 export async function getPaidReport(request: Request, env: PaymentEnv, scanId: string): Promise<Response> {
   const disabled = failClosed(env); if (disabled) return disabled;
   if (!SCAN_ID.test(scanId)) return json({ error: 'Not found.' }, 404);
-  const bearer = request.headers.get('authorization') ?? ''; const tokenHash = bearer.startsWith('Bearer ') && bearer.length <= 207 ? await hashToken(bearer.slice(7)) : ''; const invoice = await env.PAYMENTS!.prepare("SELECT * FROM invoices WHERE scan_id = ? AND access_token_hash = ? AND fulfillment_status IN ('ready', 'delivered') ORDER BY created_at DESC LIMIT 1").bind(scanId, tokenHash).first<any>();
+  const bearer = request.headers.get('authorization') ?? ''; const tokenHash = bearer.startsWith('Bearer ') && bearer.length <= 207 ? await hashToken(bearer.slice(7)) : ''; const invoice = await env.PAYMENTS!.prepare("SELECT * FROM invoices WHERE scan_id = ? AND access_token_hash = ? AND status='confirmed' AND fulfillment_status IN ('ready', 'delivered') ORDER BY created_at DESC LIMIT 1").bind(scanId, tokenHash).first<any>();
   if (!invoice || !(await authorized(request, String(invoice.access_token_hash)))) return json({ error: 'Paid report is not available.' }, 404);
   const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash, network, contract, snapshot_block, json_report, markdown_report, created_at FROM reports WHERE scan_id = ?').bind(scanId).first<any>();
   if (!report || report.report_hash !== invoice.report_hash) return json({ error: 'Report integrity check failed.' }, 500);
-  if (invoice.fulfillment_status === 'delivered') return json({ ...report, delivery: 'delivered', redelivered: true });
+  if (invoice.fulfillment_status === 'delivered') {
+    const current = await env.PAYMENTS!.prepare("SELECT invoice_id FROM invoices WHERE invoice_id=? AND fulfillment_status='delivered' AND fulfillment_ref=? AND status='confirmed' AND report_hash=? AND access_token_hash=?")
+      .bind(invoice.invoice_id, invoice.fulfillment_ref, report.report_hash, tokenHash).first();
+    if (!current) return json({ error: 'Delivery is no longer available.' }, 409);
+    return json({ ...report, delivery: 'delivered', redelivered: true });
+  }
   const now = new Date().toISOString();
   const fulfillmentRef = `report:${scanId}:${crypto.randomUUID()}`;
-  await env.PAYMENTS!.prepare("UPDATE invoices SET fulfillment_status='delivered', fulfillment_ref=?, fulfilled_at=?, updated_at=? WHERE invoice_id=? AND fulfillment_status='ready'").bind(fulfillmentRef, now, now, invoice.invoice_id).run();
-  const claimed = await env.PAYMENTS!.prepare("SELECT invoice_id FROM invoices WHERE invoice_id=? AND fulfillment_status='delivered' AND fulfillment_ref=?").bind(invoice.invoice_id, fulfillmentRef).first();
+  await env.PAYMENTS!.prepare("UPDATE invoices SET fulfillment_status='delivered', fulfillment_ref=?, fulfilled_at=?, updated_at=? WHERE invoice_id=? AND fulfillment_status='ready' AND status='confirmed'").bind(fulfillmentRef, now, now, invoice.invoice_id).run();
+  const claimed = await env.PAYMENTS!.prepare("SELECT invoice_id FROM invoices WHERE invoice_id=? AND fulfillment_status='delivered' AND fulfillment_ref=? AND status='confirmed'").bind(invoice.invoice_id, fulfillmentRef).first();
   if (!claimed) return json({ error: 'Paid report delivery was already completed or is no longer available.' }, 409);
   return json({ ...report, delivery: 'delivered' });
 }
