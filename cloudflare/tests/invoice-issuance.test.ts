@@ -21,7 +21,7 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
   for (const file of readdirSync(new URL('../migrations/', import.meta.url)).filter(n => n.endsWith('.sql')).sort()) {
     db.exec(sql('migrations/' + file));
   }
-  db.prepare("INSERT INTO reports VALUES (?, 'snapshot', 'mainnet', 'fixture', '1', '{}', 'text', '2026-01-01')").run(scanId);
+  db.prepare("INSERT INTO reports VALUES (?, ?, 'mainnet', 'fixture', '1', '{}', 'text', '2026-01-01')").run(scanId, digest('{}\ntext'));
   db.prepare("INSERT INTO holder_proofs VALUES (?, ?, '2099-01-01', '2026-01-01')").run(digest(proof), holder);
 
   const settings = { price: '3000.00', unavailable: false, calls: 0, history: true, rpcDown: false };
@@ -98,7 +98,7 @@ for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
     assert.equal(Date.parse(bill.expiresAt)-Date.parse(bill.createdAt),900000);
     assert.deepEqual(blocks,discounted ? ['latest','0xfa0'] : []);
     const [saved] = rows();
-    assert.equal(saved.report_hash,'snapshot');
+    assert.equal(saved.report_hash, digest('{}\ntext'));
     assert.equal(saved.scan_id,scanId);
     assert.equal(saved.access_token_hash,digest(bill.accessToken));
     assert.equal(saved.idempotency_key_hash,digest(key));
@@ -438,4 +438,28 @@ test('a late check after an earlier expiry lookup still honors inclusion on time
   p.responses.eth_getTransactionByHash = p.tx;
   assert.equal((await p.verify()).status, 200);
   assert.equal((await p.report()).status, 200);
+});
+
+for (const field of ['json_report','markdown_report']) test('rejects changed ' + field + ' with unchanged stored hash', async t => {
+  const p = await payment(t);
+  assert.equal((await p.verify()).status, 200);
+  p.db.exec("UPDATE reports SET " + field + "='changed'");
+  assert.equal((await p.report()).status, 500);
+  assert.equal(p.rows()[0].fulfillment_status, 'ready');
+});
+
+test('paid report is bound to its scan and bearer, including after delivery', async t => {
+  const p = await payment(t);
+  assert.equal((await p.verify()).status, 200);
+  const read = (id: string, token: string) => getPaidReport(new Request('https://local.invalid/report', {
+    headers: { authorization: 'Bearer ' + token },
+  }), p.env, id);
+  const other = 'scan_00000000-0000-0000-0000-000000000000';
+  assert.equal((await read(other, p.bill.accessToken)).status, 404);
+  assert.equal((await read(scanId, 'wrong')).status, 404);
+  const report = await (await p.report()).json() as any;
+  assert.equal(report.scan_id, scanId);
+  assert.equal(report.report_hash, digest(report.json_report + '\n' + report.markdown_report));
+  p.db.exec("UPDATE reports SET markdown_report='changed'");
+  assert.equal((await p.report()).status, 500);
 });

@@ -299,7 +299,9 @@ export async function getPaidReport(request: Request, env: PaymentEnv, scanId: s
   const bearer = request.headers.get('authorization') ?? ''; const tokenHash = bearer.startsWith('Bearer ') && bearer.length <= 207 ? await hashToken(bearer.slice(7)) : ''; const invoice = await env.PAYMENTS!.prepare("SELECT * FROM invoices WHERE scan_id = ? AND access_token_hash = ? AND status='confirmed' AND fulfillment_status IN ('ready', 'delivered') ORDER BY created_at DESC LIMIT 1").bind(scanId, tokenHash).first<any>();
   if (!invoice || !(await authorized(request, String(invoice.access_token_hash)))) return json({ error: 'Paid report is not available.' }, 404);
   const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash, network, contract, snapshot_block, json_report, markdown_report, created_at FROM reports WHERE scan_id = ?').bind(scanId).first<any>();
-  if (!report || report.report_hash !== invoice.report_hash) return json({ error: 'Report integrity check failed.' }, 500);
+  if (!report || report.scan_id !== scanId || report.report_hash !== invoice.report_hash
+    || typeof report.json_report !== 'string' || typeof report.markdown_report !== 'string'
+    || await hashToken(report.json_report + '\n' + report.markdown_report) !== invoice.report_hash) return json({ error: 'Report integrity check failed.' }, 500);
   if (invoice.fulfillment_status === 'delivered') {
     const current = await env.PAYMENTS!.prepare("SELECT invoice_id FROM invoices WHERE invoice_id=? AND fulfillment_status='delivered' AND fulfillment_ref=? AND status='confirmed' AND report_hash=? AND access_token_hash=?")
       .bind(invoice.invoice_id, invoice.fulfillment_ref, report.report_hash, tokenHash).first();

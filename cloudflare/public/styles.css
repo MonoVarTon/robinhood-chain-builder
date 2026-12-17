@@ -232,3 +232,6 @@ a { color: inherit; text-decoration: none; }
 
 .holder-message[hidden] { display: none; }
 .holder-message { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; padding: 16px; border: 1px solid var(--line); background: rgba(255,255,255,.6); color: var(--ink); font: 11px/1.6 var(--mono); }
+
+/* Payment actions must stay hidden until the invoice state allows them. */
+.button[hidden] { display: none !important; }

@@ -189,8 +189,8 @@ describe('payment adversarial invariants', () => {
 
   it('allows idempotent re-delivery for the paying access token without locking out the user', async () => {
     const db = new FakeD1();
-    db.invoices.push({ invoice_id: 'lg_1', scan_id: scanId, report_hash: 'hash-a', access_token_hash: '', fulfillment_status: 'ready', created_at: new Date().toISOString() });
-    db.reports.push({ scan_id: scanId, report_hash: 'hash-a', json_report: '{}', markdown_report: '# report' });
+    db.invoices.push({ invoice_id: 'lg_1', scan_id: scanId, report_hash: await hashValue('{}\n# report'), access_token_hash: '', fulfillment_status: 'ready', created_at: new Date().toISOString() });
+    db.reports.push({ scan_id: scanId, report_hash: await hashValue('{}\n# report'), json_report: '{}', markdown_report: '# report' });
     const tokenHash = async (token: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))].map((x) => x.toString(16).padStart(2, '0')).join('');
     db.invoices[0].access_token_hash = await tokenHash('secret');
     const request = () => new Request(`https://x/api/reports/${scanId}`, { headers: { authorization: 'Bearer secret' } });

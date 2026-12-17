@@ -248,7 +248,15 @@ const renderHumanSummary = (report) => {
 };
 const render = (result) => {
   latestScan = result;
+  $('#paymentHeading').textContent = 'Unlock the complete report.';
+  latestInvoice = null;
+  $('#openPaidCheckout').hidden = false;
+  $('#createInvoice').hidden = false;
+  $('#invoiceDetails').hidden = true;
+  $('#retrieveReport').hidden = true;
+  paymentMessage('');
   const report = result.report;
+  $('#resultHeading').innerHTML = 'Evidence at <code id="resultBlock"></code>.';
   $('#resultBlock').textContent = report.snapshotBlock;
   const evidence = report.evidence.map((item) => {
     const source = /^https:\/\//.test(item.sourceUrl || '') ? `<a class="source-link" href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noreferrer">Open explorer source</a>` : '';
@@ -286,10 +294,36 @@ const buildPaymentTransaction = (invoice, account) => {
   throw new Error('Unsupported payment asset. Payment was blocked.');
 };
 const PENDING_KEY = 'rcb.pendingPayment.v1';
-const savePendingPayment = (record) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(record)); } catch { /* storage unavailable */ } };
-const loadPendingPayment = () => { try { const raw = localStorage.getItem(PENDING_KEY); if (!raw) return null; const record = JSON.parse(raw); return record && typeof record.scanId === 'string' && record.invoice && typeof record.invoice.accessToken === 'string' && /^0x[0-9a-fA-F]{64}$/.test(record.txHash || '') ? record : null; } catch { return null; } };
+let tabPayment = null;
+const savePendingPayment = (record) => {
+  tabPayment = record;
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(record)); }
+  catch { show('Recovery storage is unavailable. Keep this tab open and save the report when delivered.'); }
+};
+const loadPendingPayment = () => { try { const raw = localStorage.getItem(PENDING_KEY); if (!raw) return null; const record = JSON.parse(raw); return record && /^scan_[0-9a-f-]{36}$/i.test(record.scanId) && record.invoice?.scanId === record.scanId && typeof record.invoice.accessToken === 'string' && record.invoice.accessToken && typeof record.invoice.invoiceId === 'string' && /^\d{1,78}$/.test(record.invoice.amountUnits ?? record.invoice.amountWei) && [6,18].includes(record.invoice.tokenDecimals ?? 18) && /^0x[0-9a-fA-F]{64}$/.test(record.txHash || '') ? record : null; } catch { return null; } };
 const retrievePaidReport = async () => {
-  const report = await request(`/api/reports/${encodeURIComponent(latestScan.scanId)}`, { headers: { Authorization: `Bearer ${latestInvoice.accessToken}` } });
+  const scan = latestScan;
+  const invoice = latestInvoice;
+  if (!scan || !invoice || invoice.scanId !== scan.scanId) throw new Error('Invoice and scan do not match.');
+  const report = await request(`/api/reports/${encodeURIComponent(scan.scanId)}`, { headers: { Authorization: `Bearer ${invoice.accessToken}` } });
+  if (report.scan_id !== scan.scanId || typeof report.json_report !== 'string' || typeof report.markdown_report !== 'string') {
+    throw new Error('Report integrity check failed.');
+  }
+  const bytes = new TextEncoder().encode(report.json_report + '\n' + report.markdown_report);
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+  if (digest !== report.report_hash) throw new Error('Report integrity check failed.');
+  if (latestScan !== scan || latestInvoice !== invoice) return;
+  if (!scan.report) {
+    $('#resultHeading').textContent = 'Recovered paid report';
+    $('#resultSummary').textContent = `Scan ${report.scan_id} · Block ${report.snapshot_block}`;
+  } else {
+    $('#resultBlock').textContent = report.snapshot_block;
+  }
+  $('#scanResult').hidden = false;
+  $('#openPaidCheckout').hidden = true;
+  $('#createInvoice').hidden = true;
+  $('#walletPaymentStatus').textContent = 'Payment confirmed. No further payment is needed.';
   $('#markdownReport').textContent = report.markdown_report;
   $('#jsonReport').textContent = report.json_report;
   $('#reportDetails').hidden = false;
@@ -297,10 +331,18 @@ const retrievePaidReport = async () => {
   $('#reportDetails').scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 const verifyAndDeliver = async (txHash) => {
+  const invoice = latestInvoice;
+  const scan = latestScan;
+  if (!invoice || invoice.scanId !== scan?.scanId) throw new Error('Invoice and scan do not match.');
+  $('#createInvoice').hidden = true;
+  $('#openPaidCheckout').hidden = true;
+  $('#retrieveReport').hidden = true;
   $('#walletPaymentStatus').textContent = 'Transaction sent. Waiting for Robinhood Chain confirmation…';
   for (let attempt = 0; attempt < 12; attempt += 1) {
+    if (invoice !== latestInvoice || scan !== latestScan) return;
     const result = await request('/api/payments/verify', { method: 'POST', headers: { Authorization: `Bearer ${latestInvoice.accessToken}` }, body: JSON.stringify({ invoiceId: latestInvoice.invoiceId, txHash }) });
-    if (result.status === 'confirmed') { $('#retrieveReport').hidden = false; await retrievePaidReport(); return; }
+    if (invoice !== latestInvoice || scan !== latestScan) return;
+    if (result.status === 'confirmed') { await retrievePaidReport(); return; }
     if (result.status !== 'pending' && result.status !== 'awaiting_confirmations') throw new Error(result.reason || 'Payment verification failed.');
     $('#walletPaymentStatus').textContent = `${result.status === 'pending' ? 'Transaction found; waiting for receipt' : 'Waiting for confirmations'}… ${result.confirmations ? `${result.confirmations}/${result.requiredConfirmations}` : ''}`;
     await new Promise((resolve) => setTimeout(resolve, 8000));
@@ -365,38 +407,61 @@ $('#signHolderChallenge')?.addEventListener('click', async () => { tokenUtilityM
 $('#holderBenefit')?.addEventListener('change', updateHolderPrice);
 $('#openPaidCheckout')?.addEventListener('click', () => { $('#paymentPanel').hidden = false; $('#paymentPanel').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 $('#copyJson')?.addEventListener('click', async () => { if (latestInvoice) { await navigator.clipboard.writeText($('#jsonReport').textContent); paymentMessage('JSON report copied to clipboard.', true); } });
-$('#downloadJson')?.addEventListener('click', () => { if (!latestScan) return; const url = URL.createObjectURL(new Blob([$('#jsonReport').textContent], { type: 'application/json' })); const link = document.createElement('a'); link.href = url; link.download = `${latestScan.report.contract.toLowerCase()}-${latestScan.report.network}.json`; link.click(); URL.revokeObjectURL(url); });
+$('#downloadJson')?.addEventListener('click', () => { if (!latestScan) return; const url = URL.createObjectURL(new Blob([$('#jsonReport').textContent], { type: 'application/json' })); const link = document.createElement('a'); link.href = url; link.download = latestScan.report ? `${latestScan.report.contract.toLowerCase()}-${latestScan.report.network}.json` : `${latestScan.scanId}.json`; link.click(); URL.revokeObjectURL(url); });
 $('#createInvoice')?.addEventListener('click', async () => {
   if (!latestScan) return;
   const button = $('#createInvoice'); button.disabled = true;
   try {
+    const scan = latestScan;
     const wallet = await connectWallet();
     const invoiceAccount = await ensureWalletContext(wallet, walletAccount, true);
     const key = crypto.randomUUID() + crypto.randomUUID();
     const asset = $('#paymentAsset')?.value || 'ETH';
     const benefit = $('#holderBenefit')?.value || 'none'; if (benefit === 'holder_discount' && !holderProofToken) throw new Error('Verify the holder wallet before applying the 20% discount.');
-    latestInvoice = await request('/api/invoices', { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ scanId: latestScan.scanId, asset, benefit, ...(benefit === 'holder_discount' ? { holderProof: holderProofToken } : {}) }) });
-    const transaction = buildPaymentTransaction(latestInvoice, invoiceAccount);
+    if (scan !== latestScan) return;
+    const invoice = await request('/api/invoices', { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ scanId: latestScan.scanId, asset, benefit, ...(benefit === 'holder_discount' ? { holderProof: holderProofToken } : {}) }) });
+    if (scan !== latestScan) return;
+    if (invoice.scanId !== scan.scanId || !invoice.accessToken) throw new Error('Invoice access unavailable. Payment was blocked.');
+    latestInvoice = invoice;
+    const transaction = buildPaymentTransaction(invoice, invoiceAccount);
     const decimals = Number(latestInvoice.tokenDecimals ?? 18);
     const units = latestInvoice.amountUnits ?? latestInvoice.amountWei;
     $('#invoiceAmount').textContent = formatUnitsExact(units, decimals); $('#invoiceAsset').textContent = latestInvoice.asset; $('#invoiceRecipient').textContent = latestInvoice.recipient; $('#invoiceTokenContract').textContent = latestInvoice.tokenContract ? `Token contract: ${latestInvoice.tokenContract}` : 'Native ETH payment'; $('#invoiceDetails').hidden = false;
     paymentMessage(benefit === 'holder_discount' ? 'Holder eligibility was rechecked. The 20% discount is reflected in this exact invoice; review it in your wallet.' : 'Review the exact amount in your wallet and approve the transaction.', true);
     const sendAccount = await ensureWalletContext(wallet, invoiceAccount, true);
+    if (scan !== latestScan || invoice !== latestInvoice) return;
     transaction.from = sendAccount;
     const txHash = await wallet.request({ method: 'eth_sendTransaction', params: [transaction] });
-    savePendingPayment({ scanId: latestScan.scanId, invoice: latestInvoice, txHash });
-    await verifyAndDeliver(txHash);
+    savePendingPayment({ scanId: scan.scanId, invoice, txHash });
+    if (scan !== latestScan || invoice !== latestInvoice) return;
+    try { await verifyAndDeliver(txHash); } catch (error) { recoveryError(error); }
   } catch (error) { paymentMessage(error instanceof Error ? error.message : 'Wallet payment failed.'); }
   finally { button.disabled = false; }
 });
 
-$('#retrieveReport')?.addEventListener('click', async () => { try { await retrievePaidReport(); } catch (error) { paymentMessage(error instanceof Error ? error.message : 'Report retrieval failed.'); } });
+$('#retrieveReport')?.addEventListener('click', async () => {
+  const pending = tabPayment ?? loadPendingPayment();
+  if (!pending || pending.invoice.invoiceId !== latestInvoice?.invoiceId) return;
+  try { await verifyAndDeliver(pending.txHash); }
+  catch (error) { recoveryError(error); }
+});
+const recoveryError = (error) => {
+  $('#walletPaymentStatus').textContent = 'Report unavailable. Check the existing payment before paying again.';
+  $('#retrieveReport').hidden = false;
+  paymentMessage(error instanceof Error ? error.message : 'Payment verification failed.');
+};
 // Resume after a page reload or closed tab: the payment may already be on-chain, so re-verify instead of losing access.
 (async () => {
-  const pending = loadPendingPayment();
+  const pending = tabPayment ?? loadPendingPayment();
   if (!pending || latestInvoice || location.protocol === 'file:') return;
+  tabPayment = pending;
   latestInvoice = pending.invoice; latestScan = latestScan ?? { scanId: pending.scanId };
-  const retrieve = $('#retrieveReport'); if (retrieve) retrieve.hidden = false; const details = $('#invoiceDetails'); if (details) details.hidden = false;
+  $('#paymentPanel').hidden = false;
+  $('#paymentHeading').textContent = 'Recover your payment';
+  $('#invoiceDetails').hidden = false;
+  $('#invoiceAmount').textContent = formatUnitsExact(latestInvoice.amountUnits ?? latestInvoice.amountWei, Number(latestInvoice.tokenDecimals ?? 18));
+  $('#invoiceAsset').textContent = latestInvoice.asset;
+  $('#invoiceRecipient').textContent = latestInvoice.recipient;
   paymentMessage('A previous payment was found. Re-checking it on Robinhood Chain…', true);
-  try { await verifyAndDeliver(pending.txHash); } catch (error) { paymentMessage(error instanceof Error ? error.message : 'Payment verification failed.'); }
+  try { await verifyAndDeliver(pending.txHash); } catch (error) { recoveryError(error); }
 })();
