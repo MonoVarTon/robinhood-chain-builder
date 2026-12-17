@@ -54,6 +54,20 @@ This is not an automated smart-contract audit, exploit detector, rug-pull detect
 
 Always verify current network and payment configuration from the deployed application and official network documentation before integrating.
 
+## 369 Aether on Robinhood Chain
+
+We built [369 Scan](https://scan.369aether.net/) and launched [369 Aether (369)](https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211). Anyone can check a contract and read the basic summary for free. The beta offers eligible wallets a 20% discount on an optional expanded report. Verification requires a signed challenge and a balance of at least 3,333,333 tokens both at the current check and 6,000 blocks earlier. Holding 369 never changes the findings.
+
+### Why does one address hold over 99% of this token?
+
+At Robinhood Chain block 140313810, the [Uniswap v4 PoolManager](https://robinhoodchain.blockscout.com/address/0x8366a39CC670B4001A1121B8F6A443A643e40951) held about 998.41 million of the billion tokens. A holder list alone cannot tell you who controls a liquidity position. Here is how to check this example.
+
+1. Inspect the [launch transaction](https://robinhoodchain.blockscout.com/tx/0xba832bd8ae0cf401aa07150776b599ea84dfc3245adcf109fdbdcc597dac7a7f). Follow the mint to the factory, the liquidity deposit and the opening swap. The pool pairs native ETH with 369. Its ID is `0x94558a7c87432eb940e106f3b163beba9909ec35f184fa31673c05daf4341fc7`.
+2. Look up position 4440523 on the [position manager](https://robinhoodchain.blockscout.com/address/0x58daec3116aae6D93017bAAea7749052E8a04fA7). At this snapshot, `ownerOf(4440523)` returned the [Pons locker](https://docs.ponsfamily.com/v3/pool-and-liquidity). This does not measure the amount of ETH available to sellers.
+3. To check where trading fees go, compare the [hook's current fee recipient](https://docs.ponsfamily.com/v3/reading-state) with `distributorOf(token)` on the [distributor factory](https://docs.ponsfamily.com/v3/contracts). Both returned `0xe004d5576f3156FB94Ce00CEC2189e4bBBC4CbB8`. [Pons holder fee sharing](https://docs.ponsfamily.com/holder-fee-sharing) is separate from scan payments. Payouts depend on trading activity and eligibility. No payout is guaranteed.
+
+These are manual checks of our own launch. Use the example below to independently check the token's runtime code.
+
 ## Check a contract at a recent Robinhood Chain block
 
 What did the RPC return for this contract at a particular block? This read-only example uses our own 369 Aether token and PowerShell 7.2 or later. It requires no wallet or signature.

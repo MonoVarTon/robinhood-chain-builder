@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { getPaidReport, verifyPayment, createInvoice, type PaymentEnv } from '../src/payment-api.js';
+import { getInvoice, getPaidReport, verifyPayment, createInvoice, type PaymentEnv } from '../src/payment-api.js';
 
 const scanId = 'scan_12345678-1234-1234-1234-123456789012';
 const recipient = '0x' + 'Ab'.repeat(20);
@@ -380,4 +380,62 @@ test('recheck delivery after a reorg during report loading', async t => {
     if (query.includes('FROM reports')) p.db.exec("UPDATE invoices SET status='reorged', fulfillment_status='refund_manual_review'");
   };
   assert.equal((await p.report()).status, 409);
+});
+
+// The chain records whole seconds. D1 preserves milliseconds. Verification happens later.
+for (const asset of ['ETH', 'USDG']) {
+  for (const [ms, offset, accepted] of [
+    [0, -1, true], [0, 0, false], [0, 1, false], [522, 0, true], [522, 1, false],
+  ] as const) {
+    test(asset + ' paid at expiry second ' + offset + 's with ' + ms + 'ms remainder', async t => {
+      const p = await payment(t, asset);
+      const deadline = Date.parse('2025-01-01T12:15:00Z') + ms;
+      t.mock.method(Date, 'now', () => deadline + 86_400_000);
+      p.db.prepare("UPDATE invoices SET created_at=?, expires_at=?")
+        .run(new Date(deadline - 900_000).toISOString(), new Date(deadline).toISOString());
+      p.block.timestamp = hex(Math.floor(deadline / 1000) + offset);
+      const response = await p.verify();
+      assert.equal(response.status, accepted ? 200 : 402);
+      assert.equal(p.rows()[0].status, accepted ? 'confirmed' : 'expired');
+      assert.equal(p.rows()[0].fulfillment_status, accepted ? 'ready' : 'manual_review');
+      assert.equal((await p.report()).status, accepted ? 200 : 404);
+    });
+  }
+}
+
+test('quote expiry is read-only and independent of the stored payment status', async t => {
+  const p = await payment(t);
+  const deadline = Date.parse(p.bill.expiresAt);
+  const initial = p.rows();
+  let now = deadline - 1;
+  t.mock.method(Date, 'now', () => now);
+  const read = (token: string) => getInvoice(new Request('https://local.invalid/invoice', {
+    headers: { authorization: 'Bearer ' + token },
+  }), p.env, p.bill.invoiceId);
+  assert.equal((await read('wrong')).status, 404);
+  for (const offset of [-1, 0, 1]) {
+    now = deadline + offset;
+    const invoice = await (await read(p.bill.accessToken)).json() as any;
+    assert.equal(invoice.quoteExpired, offset >= 0);
+    assert.equal(invoice.status, 'created');
+    assert.equal(invoice.access_token_hash, undefined);
+  }
+  assert.deepEqual(p.rows(), initial);
+  assert.equal((await p.verify()).status, 200);
+  const paid = await (await read(p.bill.accessToken)).json() as any;
+  assert.equal(paid.quoteExpired, true);
+  assert.equal(paid.status, 'confirmed');
+  assert.equal((await p.report()).status, 200);
+});
+
+test('a late check after an earlier expiry lookup still honors inclusion on time', async t => {
+  const p = await payment(t);
+  const deadline = Date.parse(p.bill.expiresAt);
+  t.mock.method(Date, 'now', () => deadline + 60_000);
+  p.responses.eth_getTransactionByHash = null;
+  assert.equal((await p.verify()).status, 402);
+  assert.equal(p.rows()[0].status, 'expired');
+  p.responses.eth_getTransactionByHash = p.tx;
+  assert.equal((await p.verify()).status, 200);
+  assert.equal((await p.report()).status, 200);
 });

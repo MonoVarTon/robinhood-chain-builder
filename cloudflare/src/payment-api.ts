@@ -180,7 +180,21 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
   return json({ error: 'Could not allocate a unique invoice amount. Try again.' }, 503);
 }
 
-export async function getInvoice(request: Request, env: PaymentEnv, invoiceId: string): Promise<Response> { const disabled = failClosed(env); if (disabled) return disabled; const invoice = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, fulfilled_at, reconciled_at FROM invoices WHERE invoice_id = ?').bind(invoiceId).first<any>(); if (!invoice || !(await authorized(request, String((await env.PAYMENTS!.prepare('SELECT access_token_hash FROM invoices WHERE invoice_id = ?').bind(invoiceId).first<any>())?.access_token_hash ?? '')))) return json({ error: 'Invoice not found or authorization failed.' }, 404); return json(invoice); }
+export async function getInvoice(request: Request, env: PaymentEnv, invoiceId: string): Promise<Response> {
+  const disabled = failClosed(env);
+  if (disabled) return disabled;
+  const invoice = await env.PAYMENTS!.prepare(`SELECT invoice_id, scan_id, product, chain_id, asset, recipient,
+    amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason,
+    fulfillment_status, fulfilled_at, reconciled_at, access_token_hash FROM invoices WHERE invoice_id = ?`)
+    .bind(invoiceId).first<Record<string, unknown>>();
+  if (!invoice || !(await authorized(request, String(invoice.access_token_hash)))) {
+    return json({ error: 'Invoice not found or authorization failed.' }, 404);
+  }
+  const { access_token_hash, ...visible } = invoice;
+  const deadline = Date.parse(String(invoice.expires_at));
+  // A closed quote can still have an on-time payment awaiting verification.
+  return json({ ...visible, quoteExpired: !Number.isFinite(deadline) || Date.now() >= deadline });
+}
 
 export async function verifyPayment(request: Request, env: PaymentEnv): Promise<Response> {
   const disabled = failClosed(env); if (disabled) return disabled; const raw = await request.text(); if (raw.length > 4096) return json({ error: 'Request body is too large.' }, 413); const body = await (async () => { try { return JSON.parse(raw) as { invoiceId?: unknown; txHash?: unknown }; } catch { return null; } })(); if (!body || typeof body.invoiceId !== 'string' || typeof body.txHash !== 'string' || !HEX_HASH.test(body.txHash)) return json({ error: 'invoiceId and a 32-byte transaction hash are required.' }, 400);
