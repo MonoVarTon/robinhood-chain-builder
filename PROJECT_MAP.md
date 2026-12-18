@@ -6,6 +6,14 @@ Robinhood Chain Builder is an independent evidence-based Contract Launch Gate be
 
 It is not an official Robinhood product and does not claim to be an automated audit, exploit detector, rug-pull detector, safety guarantee, or formal verification system.
 
+## 369 Scan and 369 Aether
+
+- [Live scanner](https://scan.369aether.net/safety/) and [interface](cloudflare/safety/index.html). Start with a public address check. Wallet sign-in, eligible balance checks and invoice confirmation are separate steps.
+- [Liquidity analysis](cloudflare/src/liquidity.ts) and [monitoring](cloudflare/src/watch.ts). Quotes depend on the block, position range and trade size. A pool manager balance alone cannot establish exit liquidity.
+- [Whitepaper](WHITEPAPER.md) · [PDF](WHITEPAPER.pdf) · [fee route at block 141073330](cloudflare/safety/PONS-STATUS.md). Payments for reports and swap fees follow separate paths.
+- [369 market](https://www.geckoterminal.com/robinhood/pools/0x94558a7c87432eb940e106f3b163beba9909ec35f184fa31673c05daf4341fc7). GeckoTerminal labels the pair 369/WETH. The matching v4 pool key uses native ETH, a zero LP fee and tick spacing 200. See [Pons pool rules](https://docs.ponsfamily.com/v3/pool-and-liquidity).
+- [Community](https://scan.369aether.net/safety/#community) · [Project notes](https://medium.com/@369scan). Automated checks can miss risks. A directory entry or a score does not certify a token.
+
 ## Repository structure
 
 - `README.md` — public product description, boundaries, network facts, local setup, and search topics.
