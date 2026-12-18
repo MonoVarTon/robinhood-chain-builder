@@ -3,10 +3,10 @@
 <title>369 Scan · Robinhood Chain address check</title>
 <meta name="description" content="Check an address on Robinhood Chain for runtime code, delegation markers and proxy storage. Free, read-only, no wallet required.">
 <link rel="stylesheet" href="/safety/app.css"><script defer src="/safety/app.js"></script></head>
-<body><header><a href="/safety/" class="brand"><b>369</b> Scan</a><nav><a href="#community">Community</a> <a href="#pricing">Plans</a> <a href="#account">My reports</a> <button id="connect">Connect wallet</button></nav></header>
+<body><header><a href="/safety/" class="brand"><b>369</b> Scan</a><nav><a href="#whitepaper">Whitepaper</a> <a href="#community">Community</a> <a href="#pricing">Plans</a> <a href="#account">My reports</a> <button id="connect">Connect wallet</button></nav></header>
 <main><section class="intro"><div><small>ONCHAIN ADDRESS CHECK</small><h1>Check before <br>you <em>interact.</em></h1>
 <p>Who could issue more tokens or pause transfers? Check the evidence before you sign. Free checks need no wallet. Sign in for one free PRO report per wallet.</p></div>
-<form id="scan"><label for="network">Network</label><select id="network" required><option value="mainnet">Robinhood Chain · Mainnet</option><option value="testnet">Robinhood Chain · Testnet</option></select>
+<form id="scan"><p hidden id="planScan"></p><label for="network">Network</label><select id="network" required><option value="mainnet">Robinhood Chain · Mainnet</option><option value="testnet">Robinhood Chain · Testnet</option></select>
 <label for="address">Public address</label><input id="address" autocomplete="off" spellcheck="false" placeholder="0x…" required aria-describedby="notice">
 <label><input type="checkbox" id="source"> Compare source records via Sourcify. Shares the public address and up to two targets on each scan, including monitoring.</label>
 <button id="go">Scan for free <span aria-hidden="true">→</span></button>
@@ -20,17 +20,17 @@
 <section id="pricing" class="commercial">
 <small>369 SCAN / PRO</small><h2>Go beyond the snapshot.</h2>
 <p>See bytecode patterns, transfer evidence, a limited holder history and detailed findings at the same block. Export the evidence or print to PDF. Automated checks can miss risks.</p>
-<div class="plans"><article><b>First report</b><h3>Free</h3>Once per signed wallet. No payment. Your public checks stay free.</article>
-<article><b>Single report</b><h3>$4.70</h3>One PRO report. Monitor one address for 24 hours from payment. Keep the report afterwards.</article>
-<article><b>369 Holder</b><h3>From $2.20</h3>One PRO report plus seven days of monitoring for 1, 5 or 10 addresses. See your balance tier below.</article>
-<article><b>30-day pass</b><h3>$19.70</h3>Up to 100 PRO reports and 10 monitored addresses for 30 days. No automatic renewal.</article></div>
-<details open><summary>What does holding 369 change?</summary>
+<div class="plans"><article><b>First report</b><h3>Free</h3>Once per signed wallet. No payment. Your public checks stay free.<button type="button" data-plan="trial" aria-pressed="false">Start free →</button></article>
+<article><b>Single report</b><h3>$4.70</h3>One PRO report. Monitor one address for 24 hours from payment. Keep the report afterwards.<button type="button" data-plan="single" aria-pressed="false">Single checkout →</button></article>
+<article><b>369 Holder</b><h3>From $2.20</h3>One PRO report plus seven days of monitoring for 1, 5 or 10 addresses. See your balance tier below.<button type="button" data-plan="holder" aria-pressed="false">Holder checkout →</button></article>
+<article><b>30-day pass</b><h3>$19.70</h3>Up to 100 PRO reports and 10 monitored addresses for 30 days. No automatic renewal.<button type="button" data-plan="month" aria-pressed="false">Pass checkout →</button></article></div>
+<details open id="holderTiers"><summary>What does holding 369 change?</summary>
 <table class="tiers"><thead><tr><th>Minimum 369</th><th>One PRO</th><th>Addresses · 7 days</th></tr></thead>
 <tbody><tr><td>760,000</td><td>$3.40</td><td>1</td></tr><tr><td>2,500,000</td><td>$2.70</td><td>5</td></tr><tr><td>7,600,000</td><td>$2.20</td><td>10</td></tr></tbody></table>
 <p>One slot tracks one public address at a time. After payment, open My reports, enter an address on the report network and choose Monitor. Removing it frees the slot until the original expiry.</p>
 <p>Single reports only. The lower qualifying balance across two checks 6,000 blocks apart determines your tier. No tokens are transferred for a discount. Check the current price and liquidity before deciding. Holding is optional.</p>
 <a id="holderLink" rel="noopener noreferrer" target="_blank" href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Explore our token on Pons ↗</a></details>
-<div id="account"><small>MY ACCOUNT / ROBINHOOD CHAIN</small><h3 id="identity">Connect to check your tier</h3>
+<div id="account"><p hidden id="choice" role="status"></p><small>MY ACCOUNT / ROBINHOOD CHAIN</small><h3 id="identity">Connect to check your tier</h3>
 <p>Browser wallet uses your extension. WalletConnect opens a QR code. Sign a short-lived message to prove wallet ownership. This costs no gas. Never share keys. A purchase always requires a separate confirmation. <a href="/privacy">Privacy</a></p>
 <div class="tools"><button id="injected">Browser wallet</button><button id="wc">WalletConnect</button><button hidden id="logout">Sign out</button></div>
 <dialog id="pair" aria-labelledby="pairtitle">
@@ -61,6 +61,11 @@
 <h3>Try the same checks on our own 369 token</h3><p>We issued 369 on Robinhood Chain. Anyone can scan for free. PRO discounts start at 760,000 tokens. Pons sets separate eligibility rules for its fee program. Token prices can fall and selling may be difficult.</p>
 <code>0xde4a70d9c0d0623cf8784e671e2c8e756508d211</code>
 <p><a id="sample" href="/sample-report/369">Compare our historical example</a> · <a id="pons" rel="noopener noreferrer" target="_blank" href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Verify the launch on Pons ↗</a></p></section>
+<section id="whitepaper"><small>369 AETHER · WHITEPAPER V1.0</small>
+<h2>What does 369 actually do?</h2>
+<p>Read how we calculate holder discounts, where liquidity sits and what a scan can miss. Four pages. Free access without a wallet.</p>
+<div class="places"><a href="https://github.com/MonoVarTon/robinhood-chain-builder/blob/main/WHITEPAPER.md" target="_blank" rel="noopener noreferrer">Read online ↗</a>
+<a href="https://raw.githubusercontent.com/MonoVarTon/robinhood-chain-builder/main/WHITEPAPER.pdf" target="_blank" rel="noopener noreferrer">Download PDF ↗</a></div></section>
 <section id="community" aria-labelledby="community-title">
 <small>369 SCAN · COMMUNITY</small>
 <h2 id="community-title">Compare what you found</h2>

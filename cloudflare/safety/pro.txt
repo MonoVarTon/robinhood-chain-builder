@@ -8,7 +8,41 @@ const msg=(s,error=false)=>{ $('feedback').textContent=s;$('feedback').dataset.e
 const show=id=>$(id).scrollIntoView({block:'start'});
 const ensure=(v,s)=>{if(!v)throw Error(s)};
 const clean=id=>$(id).replaceChildren();
-function logout(){
+let plan='',pendingPlan=false,revision=0,prepared=null;
+const plans={trial:'Free PRO report',single:'Single report',holder:'369 Holder',month:'30-day pass'};
+function clearOffer(){
+ revision++;clean('order');clean('checkout');
+}
+function resetSnapshot(){prepared=null;clearOffer()}
+$('scan').addEventListener('input',e=>{if(e.target!==$('source')){resetSnapshot();choosePlan(plan)}});
+$('scan').addEventListener('submit',()=>{resetSnapshot();choosePlan(plan)});
+function choosePlan(value){
+ plan=value;pendingPlan=!!plan;
+ for(const b of document.querySelectorAll('[data-plan]'))b.setAttribute('aria-pressed',String(b.dataset.plan===plan));
+ $('choice').hidden=$('planScan').hidden=!plan;
+ if(plan){
+  $('choice').textContent=plans[plan]+' · '+(session?'Review the report and available options below.':'Connect and sign in to continue. No payment yet.');
+  $('planScan').textContent=plans[plan]+' · Scan a live contract to continue.';
+ }
+}
+async function proceed(){
+ if(!pendingPlan)return;
+ if(!current?.hash||current.kind!=='runtime'){
+  $('planScan').textContent=plans[plan]+' · Enter a contract with live code and run a free scan first.';
+  show('scan');$('address').focus({preventScroll:true});return;
+ }
+ $('planScan').hidden=true;
+ if(!session){show('account');$('injected').focus({preventScroll:true});return}
+ await prepareReport();
+}
+for(const b of document.querySelectorAll('[data-plan]'))action(b,async()=>{
+ stop();clearOffer();choosePlan(b.dataset.plan);
+ if(plan==='holder')$('holderTiers').open=true;
+ await proceed();
+});
+$('scan').addEventListener('scanready',()=>{if(pendingPlan&&!busy)$('prepare').click()});
+function logout(keepPlan=false){
+ resetSnapshot();if(!keepPlan)choosePlan('');
   epoch++;session=null;account=null;report=null;
   for(const id of ['order','checkout','content','history','payments','watches','benefits'])clean(id);
   for(const id of ['qr','logout','reload','library','document'])$(id).hidden=true;
@@ -83,7 +117,7 @@ async function pair(){
  }catch{if(valid())pairError()}
 }
 async function login(selected){
- logout();msg('Choose an account, then review the sign-in message.');
+ logout(true);msg('Choose an account, then review the sign-in message.');
  const v=epoch;
  const p=selected||window.ethereum;
  ensure(p?.request,'No injected wallet detected. Use WalletConnect or open this page inside your wallet.');
@@ -103,9 +137,10 @@ async function login(selected){
  $('logout').hidden=$('reload').hidden=false;
  setTimeout(()=>{if(v===epoch){logout();msg('Session expired. Sign in again to view your saved reports.')}},Math.min(300000,Math.max(0,Date.parse(proof.proofExpiresAt)-Date.now())));
  await refresh();
+ if(pendingPlan)await proceed();
 }
 function showReport(r){
- report=r;$('document').hidden=false;$('content').textContent=r.markdown;
+ prepared=null;choosePlan('');clearOffer();report=r;$('document').hidden=false;$('content').textContent=r.markdown;
  msg('Report unlocked. Keep a private copy.');show('document');
 }
 async function unlock(scanId,kind){
@@ -160,23 +195,44 @@ async function refresh(page=0){
  await watches();
  msg(enabled?'Signed in. Access lasts five minutes.':'New sales paused. Trials, recovery and existing access remain available.');
 }
-function offer(r){
- clean('order');clean('checkout');
+function offer(r,selected=''){
+ clearOffer();
+ if(!selected)choosePlan('');
+ pendingPlan=false;
+ $('planScan').hidden=true;
+ if(selected)$('choice').textContent=plans[selected]+' · Review your options below.';
  const box=$('order');
  box.append(node('h3','PRO · '+r.network),node('p',r.contract+' · '+(r.snapshotBlock?'Block '+r.snapshotBlock:r.createdAt)));
  const previous=account.invoices.find(x=>x.scanId===r.scanId&&Date.parse(x.expiresAt)>Date.now()&&x.status!=='confirmed');
  if(previous){msg('An invoice already exists. Check purchases before paying again.');show('payments');return}
- if(account.subscriptionRemaining>0||account.trialAvailable){
+ const useCredit=account.subscriptionRemaining>0;
+ const free=useCredit||account.trialAvailable;
+ if(selected)box.append(node('h3',plans[selected]));
+ if(free){
   const pass=account.subscriptionRemaining>0;
   button(box,pass?'Use one pass credit':'Use my free PRO report',()=>unlock(r.scanId,pass?'pass':'trial'));
- }else if(enabled){
+ }
+ if(selected==='trial'){
+  if(!free)box.append(node('p','Free report already used. Choose a paid plan to continue.'));
+  else if(useCredit)box.append(node('p','Your active pass takes priority. No additional payment is needed.'));
+ }else if(useCredit){
+  box.append(node('p','Your pass already covers this report. No additional payment is needed.'));
+ }else if(selected==='month'&&account.subscriptionUntil){
+  box.append(node('p','A pass is already active. Check its expiry in your account.'));
+ }else if(selected==='holder'&&(![340,270,220].includes(session.benefits.discountedReportUsdCents)||session.benefits.historyAvailable===false)){
+  box.append(node('p','Holder discount unavailable. Both balance checks must qualify. Review your tier or choose Single report.'));
+ }else if(enabled&&(!free||selected)){
+  if(free)box.append(node('p','Your first PRO report is still free. Only pay if you want the additional monitoring or pass.'));
   const asset=node('select','');asset.setAttribute('aria-label','Payment currency');
+  if(selected){const prompt=node('option','Choose payment currency');prompt.value='';prompt.disabled=true;prompt.selected=true;asset.append(prompt)}
   for(const a of ['USDG','ETH'])asset.append(node('option',a));box.append(asset);
   box.append(node('p','Payment on Robinhood Chain mainnet. The exact amount includes a unique adjustment under 0.01 USDG or 100,000 wei. Network gas is extra. Review before sending.'));
   const single=session.benefits.discountedReportUsdCents;
-  button(box,'Quote single · '+price(single),()=>invoice(r,asset.value,'single',single));
-  if(!account.subscriptionUntil)button(box,'Quote 30 days · $19.70',()=>invoice(r,asset.value,'month',1970));
- }else box.append(node('p','Sales are paused. No payment requested.'));
+  const quotes=[];
+  if(selected!=='month')quotes.push(button(box,'Quote single · '+price(single),()=>invoice(r,asset.value,'single',single)));
+  if((!selected||selected==='month')&&!account.subscriptionUntil)quotes.push(button(box,'Quote 30 days · $19.70',()=>invoice(r,asset.value,'month',1970)));
+  if(selected){asset.onchange=()=>{for(const b of quotes)b.disabled=!asset.value};asset.onchange()}
+ }else if(!enabled)box.append(node('p','Sales are paused. No payment requested.'));
  msg('Review this saved snapshot.');show('order');
 }
 function savedHash(id){try{return localStorage.getItem('369.tx.'+id)||''}catch{return ''}}
@@ -195,8 +251,11 @@ function verifyBox(i,hash='',old=false){
  show('checkout');return input;
 }
 async function invoice(r,asset,plan,expectedCents){
- const key=crypto.randomUUID();
+ ensure(['USDG','ETH'].includes(asset),'Select a payment currency.');
+ const stamp=revision,key=crypto.randomUUID();
+ ensure(session&&Date.parse(session.proofExpiresAt)>Date.now(),'Sign in again.');
  const i=await call('/api/invoices',{scanId:r.scanId,asset,plan,expectedCents},session.proofToken,'POST',{'Idempotency-Key':key});
+ ensure(stamp===revision,'Selection changed. Review purchases before retrying.');
  ensure(i.chainId===4663&&i.asset===asset&&i.scanId===r.scanId&&i.quotedUsdCents===expectedCents&&i.product==='pro-'+plan&&i.accessToken&&i.recipient.toLowerCase()===merchant&&/^[1-9]\d{0,30}$/.test(i.amountWei),'Invoice details changed. Review account history.');
  const units=BigInt(i.amountWei),token=asset==='USDG';
  if(token)ensure(i.tokenContract.toLowerCase()===usdg&&units>=BigInt(expectedCents)*10000n&&units<BigInt(expectedCents+1)*10000n,'Unexpected USDG amount.');
@@ -215,6 +274,7 @@ async function invoice(r,asset,plan,expectedCents){
   const ids=await wallet.request({method:'eth_accounts'});
   ensure(BigInt(await wallet.request({method:'eth_chainId'}))===4663n&&ids[0]?.toLowerCase()===identity&&session?.wallet===identity,'Check your wallet address and network.');
   ensure(status.payments==='enabled-with-manual-refund-review'&&state.status==='created'&&!state.tx_hash&&!state.quoteExpired&&state.amount_wei===i.amountWei&&state.recipient===merchant&&Date.parse(i.expiresAt)>Date.now()+60000,'Quote unavailable. Check account history.');
+  ensure(stamp===revision&&Date.parse(session.proofExpiresAt)>Date.now(),'Selection changed. Review purchases before retrying.');
   const tx=token?{from:identity,to:usdg,value:'0x0',data:'0xa9059cbb'+merchant.slice(2).padStart(64,'0')+units.toString(16).padStart(64,'0')}:{from:identity,to:merchant,value:'0x'+units.toString(16)};
   pay.remove();
   msg('Check amount, asset and network in your wallet. If interrupted, recover under Purchases.');
@@ -242,13 +302,22 @@ action($('continue'),()=>{const p=linked;dialog.close();ensure(p,'Pair again.');
 action($('browser'),()=>{dialog.close();return login()});
 $('logout').onclick=()=>{const p=provider;logout();provider=null;if(p?.session)p.disconnect?.().catch(()=>{})};
 $('holderLink').onclick=()=>count('pons');action($('reload'),refresh);
-action($('prepare'),async()=>{
+action($('prepare'),()=>pendingPlan?proceed():prepareReport());
+async function prepareReport(){
  ensure(session,'First connect a wallet and sign the login message.');
  ensure(current?.kind==='runtime'&&current.hash,'Run a free contract scan first. A historical sample cannot be purchased.');
- stop();const target=current;msg('Preparing a private report for block '+current.block+'…');
+ stop();const target=current,stamp=revision;
+ if(prepared?.target===target){
+  await refresh();ensure(stamp===revision&&prepared?.target===current,'Scan changed. Try again.');
+  offer(prepared.report,plan);return;
+ }
+ msg('Preparing a private report for block '+current.block+'…');
  const result=await call('/api/scan',{network:target.network,contractAddress:target.address,readOnlyAcknowledged:true,block:target.block,hash:target.hash});
  ensure(result.blockHash===target.hash&&result.report.snapshotBlock===target.block&&result.report.network===target.network&&result.report.contract===target.address.toLowerCase(),'Snapshot changed. Refresh before making a purchase.');
- count('prepare');await refresh();offer({...result.report,scanId:result.scanId});
-});
+ count('prepare');await refresh();
+ ensure(target===current&&stamp===revision,'Scan changed. Try again.');
+ prepared={target,report:{...result.report,scanId:result.scanId}};
+ offer(prepared.report,plan);
+}
 try{if(localStorage.getItem('rcb.pendingPayment.v1'))$('recovery').open=true}catch{}
 })();

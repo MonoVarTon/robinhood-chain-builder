@@ -28,8 +28,8 @@ def intercept(route):
     if path=="/safety/check":return reply(network="mainnet",address=contract,block="50",hash=hash_,kind="runtime",chainId=4663,checks=[],rules=4,explorer=origin)
     if path=="/api/status":return reply(payments="enabled-with-manual-refund-review")
     if path=="/api/holder/challenge":return reply(wallet=wallet,message="Origin: "+origin+"\nWallet: "+wallet+"\nNonce: fixture",challengeId="id",chainId=4663)
-    if path=="/api/holder/verify":return reply(wallet=wallet,verified=True,proofToken="f"*64,proofExpiresAt="2099-01-01",balance="760000",benefits=dict(tier="holder",discountedReportUsdCents=340))
-    if path=="/api/commerce/account":return reply(wallet=wallet,trialAvailable=not state["trial"],reports=[],invoices=[])
+    if path=="/api/holder/verify":return reply(wallet=wallet,verified=True,proofToken="f"*64,proofExpiresAt="2099-01-01",balance="760000",benefits=dict(tier="holder",discountedReportUsdCents=state.get("price",340),historyAvailable=state.get("history",True)))
+    if path=="/api/commerce/account":return reply(wallet=wallet,trialAvailable=not state["trial"],subscriptionRemaining=state.get("credits",0),reports=[],invoices=[])
     if path=="/api/commerce/watch":return reply(watches=[])
     if path=="/api/scan":
         assert body["hash"]==hash_
@@ -40,6 +40,7 @@ def intercept(route):
         state["trial"]=True
         return reply(scanId=body["scanId"],report={},markdown="Private report "+body["scanId"])
     if path=="/api/invoices":
+        state["quotes"]=state.get("quotes",0)+1
         assert body["expectedCents"]==340
         return reply(invoiceId="fixture",asset="USDG",tokenContract=usdg,chainId=4663,recipient=merchant,accessToken="test",quotedUsdCents=340,amountWei="3400001",expiresAt="2099-01-01",product="pro-single",scanId=body["scanId"])
     if path=="/api/invoices/fixture":return reply(status="created",recipient=merchant,amount_wei="3400001")
@@ -55,7 +56,7 @@ with sync_playwright() as pw:
         p=browser.new_page(viewport=dict(width=width,height=800))
         p.set_default_timeout(5000)
         p.route("**/*",intercept)
-        p.add_init_script("""window.sent=[];window.ethereum={request:async({method,params})=>{
+        p.add_init_script("""window.sent=[];window.ethereum={on:(key,f)=>window[key]=f,request:async({method,params})=>{
         if(method==='eth_sendTransaction'){sent.push(params[0]);return '0x'+'d'.repeat(64)}
         if(method==='eth_chainId')return '0x1237';
         if(method==='personal_sign')return 'signature';
@@ -76,18 +77,37 @@ with sync_playwright() as pw:
         expect(p.locator('#retry')).to_be_visible()
         assert p.locator('#qr').get_attribute('src') is None
         p.click('#pairclose')
+        p.locator(".plans article").nth(3).click(position={"x":12,"y":20})
+        expect(p.locator("#address")).to_be_focused()
+        expect(p.locator("#planScan")).to_contain_text("30-day pass")
         p.fill("#address",contract)
         p.click("#go")
         p.click("#injected")
         expect(p.locator("#benefits")).to_contain_text("$3.40")
+        expect(p.locator("#order")).to_contain_text("Quote 30 days")
+        assert not p.locator("#order").get_by_text("Quote single",exact=False).count()
+        expect(p.locator("#order").get_by_text("Quote 30 days",exact=False)).to_be_disabled()
+        p.select_option("#order select","ETH")
+        expect(p.locator("#order").get_by_text("Quote 30 days",exact=False)).to_be_enabled()
+        for plan in ("holder","single"):
+            p.locator(f'[data-plan="{plan}"]').press("Enter")
+            expect(p.locator("#order")).to_contain_text("Quote single")
+            expect(p.locator("#order select")).to_have_value("")
+            assert "Quote 30 days" not in p.inner_text("#order")
+        assert state["id"]==1 and not state.get("quotes") and p.evaluate("sent.length===0")
+        p.click('[data-plan="trial"]')
+        expect(p.locator("#order select")).to_have_count(0)
         p.click('#connect')
         expect(p.locator('#profile')).to_be_visible()
         expect(p.locator('#qr')).to_be_hidden()
         p.click('#pairclose')
-        p.click("#prepare")
         p.get_by_text("Use my free PRO report").click()
         expect(p.locator("#content")).to_contain_text("Private report 1")
-        p.click("#prepare")
+        p.click('[data-plan="trial"]')
+        expect(p.locator("#order")).to_contain_text("already used")
+        p.click('[data-plan="holder"]')
+        expect(p.locator("#order")).to_contain_text("Quote single")
+        p.select_option("#order select","USDG")
         p.get_by_text("Quote single",exact=False).click()
         expect(p.locator("#order")).to_contain_text("3.400001")
         assert p.evaluate("sent.length===0 && document.documentElement.scrollWidth<=innerWidth")
@@ -95,8 +115,30 @@ with sync_playwright() as pw:
         expect(p.locator("#content")).to_contain_text("Private report 2")
         tx=p.evaluate("sent")
         assert len(tx)==1 and tx[0]["to"]==usdg and tx[0]["data"]=="0xa9059cbb"+merchant[2:].zfill(64)+format(3400001,'064x')
+        assert state["quotes"]==1
+        p.click('[data-plan="month"]')
+        expect(p.locator("#order")).to_contain_text("Quote 30 days")
+        p.select_option("#network","testnet")
+        expect(p.locator("#order")).to_be_empty()
         p.click("#logout")
+        expect(p.locator("[aria-pressed=true][data-plan]")).to_have_count(0)
         assert not p.inner_text("#content")
+        p.select_option("#network","mainnet")
+        p.click("#go")
+        expect(p.locator("#go")).to_be_enabled()
+        state["history"]=False
+        p.click("#injected")
+        expect(p.locator("#benefits")).to_contain_text("Historical balance unavailable")
+        p.click('[data-plan="holder"]')
+        expect(p.locator("#order")).to_contain_text("discount unavailable")
+        expect(p.locator("#order select")).to_have_count(0)
+        state["credits"]=2
+        p.click('[data-plan="month"]')
+        expect(p.locator("#order")).to_contain_text("Use one pass credit")
+        expect(p.locator("#order select")).to_have_count(0)
+        p.evaluate("window.accountsChanged()")
+        expect(p.locator("#order")).to_be_empty()
+        assert state["quotes"]==1 and len(p.evaluate("sent"))==1
         p.close()
     browser.close()
 print("Two widths, signed tier, trial, correct quote, explicit click, fixture only, private report and logout passed")

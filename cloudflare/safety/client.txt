@@ -176,7 +176,7 @@ $('scan').addEventListener('submit',async event=>{
     const result=await response.json();
     if(!response.ok){stop();$('watch').hidden=false;$('diff').textContent='Scan unavailable. You can delete your saved baseline.';count('error');$('notice').textContent=result.error||'Scan failed. Retry.';return}
     if(result.network!==network||result.address!==address)throw Error();
-    $('notice').textContent='';render(result);if(!watching){count(result.checks.some(c=>c.status==='unknown')?'partial':'ok');if(++scans===2)count('second')}
+    $('notice').textContent='';render(result);if(!watching)$('scan').dispatchEvent(new Event('scanready'));if(!watching){count(result.checks.some(c=>c.status==='unknown')?'partial':'ok');if(++scans===2)count('second')}
   }catch{stop();$('watch').hidden=false;$('diff').textContent='Scan unavailable. You can delete your saved baseline.';count('error');$('notice').textContent='No verified result. Check your connection and retry.'}
   finally{controls.forEach(c=>c.disabled=false)}
 });

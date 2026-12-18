@@ -47,3 +47,12 @@ header nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
 .places span{display:block;color:#334c51;font-size:14px;font-weight:400;margin-top:5px}
 .places a:hover,.places a:focus-visible{background:#e4f5ef;border-color:#005b64;text-decoration:underline}
 @media(max-width:520px){header nav{width:100%;font-size:13px;gap:10px 14px}.places{grid-template-columns:1fr 1fr}.places a{padding:12px;font-size:16px}}
+
+.plans article{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.plans article h3{margin:0 0 4px}
+.plans button{margin:auto 0 0;padding:12px 8px;font-size:15px;border:0}
+.plans button::after{content:"";position:absolute;inset:0;border-radius:16px}
+.plans button:hover::after,.plans button:focus-visible::after,.plans button[aria-pressed=true]::after{outline:3px solid #008877;outline-offset:2px}
+.plans article:nth-child(3) button{background:#c8f49a;color:#103a40}
+#choice,#planScan{background:#e4f1ef;color:#103a40;padding:12px;border-radius:9px;font-weight:700}
+#whitepaper,#order,#account,#scan{scroll-margin-top:20px}
