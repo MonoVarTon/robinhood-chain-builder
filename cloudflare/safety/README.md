@@ -46,3 +46,5 @@ Three independent token-to-ETH requests use 0.001%, 0.01% and 0.1% of reported s
 For ETH / 369 only, match the full key and tick range of NFT 4440523 before estimating principal. In range, ETH principal in wei is the floor of L × 2^96 × (B − P) / (B × P), where P and B are current and upper square root prices in Q96 units. The estimate excludes uncollected fees and other positions. Locker ownership is a point-in-time observation. No withdrawal guarantee is inferred.
 
 At block 141030078 the position held approximately 0.002688 ETH principal. A quote for one million tokens returned approximately 0.001659 ETH. Values can change. No transaction was sent. Tests include a wrong key, boundary tick, missing owner, RPC failure and an isolated quote failure.
+
+[Walk through the ETH / 369 calculation and quote table](ETH-369.md)
