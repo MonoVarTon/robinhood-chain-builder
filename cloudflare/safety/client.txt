@@ -1,0 +1,65 @@
+const $=id=>document.getElementById(id);
+const names={implementation:'Implementation',admin:'Admin',beacon:'Beacon'};
+const meanings={implementation:'Check the code at this address before relying on the proxy.',admin:'Identify who controls this address and verify its actual permissions.',beacon:'Check the beacon and its current implementation.'};
+const node=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;return el};
+function fact(label,value){
+  const p=node('p',label);p.append(node('code',value));$('facts').append(p);
+}
+function render(r,sample=false){
+  const missing=r.checks.filter(c=>c.status==='unknown').length;
+  const hit=r.checks.some(c=>c.status==='confirmed');
+  $('tag').textContent=sample?'HISTORICAL EXAMPLE · OUR OWN TOKEN':r.network.toUpperCase()+' · BLOCK '+r.block;
+  const titles={empty:'No code returned',delegation:'Delegation marker found',unrecognized:'Unrecognized code prefix',
+    runtime:sample?'369 Aether · Code snapshot':missing?'Partial result · '+missing+' unresolved':hit?'Proxy slot data found':'Code found · Three slots zero'};
+  $('heading').textContent=titles[r.kind];
+  const summaries={
+    empty:'No runtime bytes at this block. Check the network and address. This does not prove the address is a personal wallet. Proxy checks skipped.',
+    delegation:'EIP-7702 marker. Check the target separately before signing. This check does not verify the target code or its permissions.',
+    unrecognized:'The code resembles a delegation marker but does not match the expected format. Inspect it independently.',
+    runtime:sample?'369 Aether builds this scanner and issued this token. This saved digest identifies runtime bytes at one historical block. Slot data and block hash were not included in this example. Run a new scan for current evidence.':
+      (hit?'A standard storage slot contains an address. Verify the control path. ':'')+(missing?'Some reads failed or were malformed. Retry before drawing conclusions.':hit?'The addresses alone do not establish permissions.':'No address in the three EIP-1967 slots. Review other upgrade mechanisms.')
+  };
+  $('summary').textContent=summaries[r.kind];
+  $('facts').replaceChildren();$('cards').replaceChildren();
+  for(const check of r.checks){
+    const card=node('article','');card.className=check.status;
+    const status={unknown:'Unknown',confirmed:'Address observed',not_detected:'Zero value'};
+    card.append(node('small',status[check.status]),node('h3',names[check.name]));
+    if(check.address)card.append(node('code',check.address));
+    card.append(node('p',check.address?meanings[check.name]:check.status==='unknown'?'Read failed or value could not be decoded.':'No address stored here at this block.'));
+    const detail=node('details','');detail.append(node('summary','eth_getStorageAt'),node('code',check.key));
+    card.append(detail);$('cards').append(card);
+  }
+  fact('Address · eth_getCode',r.address);
+  if(r.target)fact('Delegation target',r.target);
+  fact('Chain ID / block',r.chainId+' / '+r.block);
+  if(r.hash)fact('Block hash · '+r.time,r.hash);
+  if(r.digest)fact('Code SHA-256',r.digest);
+  $('explorer').href=r.explorer+'/address/'+r.address;
+  $('out').hidden=false;$('out').focus();
+}
+const sample={kind:'runtime',network:'mainnet',chainId:4663,block:'140210328',address:'0xde4a70d9c0d0623cf8784e671e2c8e756508d211',digest:'26435589301706b0d67c1478eb1437130672ce6409309f2922528bf37a8fa5b9',checks:[],explorer:'https://robinhoodchain.blockscout.com'};
+if(location.pathname==='/sample-report/369'){
+  $('address').value=sample.address;
+  render(sample,true);
+}
+$('scan').addEventListener('input',()=>{$('out').hidden=true;$('notice').textContent=''});
+$('scan').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if($('go').disabled)return;
+  $('out').hidden=true;
+  const address=$('address').value.trim(),network=$('network').value;
+  if(!/^0x[0-9a-fA-F]{40}$/.test(address)){
+    $('notice').textContent='Use 0x followed by 40 hexadecimal characters.';$('address').focus();return;
+  }
+  const controls=Array.from(event.currentTarget.elements);
+  controls.forEach(c=>c.disabled=true);$('notice').textContent='Checking network, code and block…';
+  try{
+    const response=await fetch('/safety/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address,network}),signal:AbortSignal.timeout(23000)});
+    const result=await response.json();
+    if(!response.ok){$('notice').textContent=result.error||'Scan failed. Retry.';return}
+    if(result.network!==network||result.address!==address)throw Error();
+    $('notice').textContent='';render(result);
+  }catch{$('notice').textContent='No verified result. Check your connection and retry.'}
+  finally{controls.forEach(c=>c.disabled=false)}
+});

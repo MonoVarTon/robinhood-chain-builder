@@ -1,0 +1,59 @@
+"""Synthetic browser suite. All HTTP calls are intercepted locally."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+root = Path(__file__).resolve().parents[1] / "safety"
+origin = "https://scan.example.test"
+address = "0x" + "ab"*20
+assets = {"/safety/": ("index.html","text/html"), "/sample-report/369": ("index.html","text/html"),
+          "/safety/app.js": ("client.txt","application/javascript"), "/safety/app.css": ("design.txt","text/css")}
+errors = []
+posts = []
+def respond(route):
+    r = route.request
+    path = r.url.removeprefix(origin)
+    if path in assets:
+        file, mime = assets[path]
+        return route.fulfill(body=(root/file).read_bytes(), content_type=mime)
+    if path != "/safety/check":
+        errors.append(path)
+        return route.abort()
+    posts.append(r.post_data_json)
+    if mode == "error":
+        return route.fulfill(status=502,json={"error":"Snapshot unavailable"})
+    checks = [] if mode in ["empty","delegation"] else [
+        dict(name=n,key="0x"+"a"*64,status="confirmed" if i==0 and mode=="proxy" else "not_detected",
+             address=address if i==0 and mode=="proxy" else None) for i,n in enumerate(["implementation","admin","beacon"])]
+    return route.fulfill(json=dict(address=address, network=network, kind=mode if not checks else "runtime",
+        target=address if mode=="delegation" else None, checks=checks,chainId=4663 if network=="mainnet" else 46630,
+        block="123",hash="0x"+"f"*64,time="2026-12-18",explorer="https://example.test"))
+with sync_playwright() as pw:
+    browser = pw.chromium.launch()
+    for width in [360,1440]:
+        page=browser.new_page(viewport={"width":width,"height":740})
+        page.set_default_timeout(4000)
+        page.route("**/*",respond)
+        page.on("pageerror",lambda err: errors.append(str(err)))
+        page.goto(origin+"/safety/")
+        box=page.locator("#go").bounding_box()
+        assert box["y"]+box["height"] < 740, box
+        assert not page.locator("button").filter(has_text="wallet").count()
+        page.fill("#address","0x123")
+        page.click("#go")
+        expect(page.locator("#notice")).to_contain_text("40 hexadecimal")
+        for network in ["mainnet","testnet"]:
+            for mode,label in [("runtime","Three slots zero"),("proxy","Proxy slot"),("empty","No code"),
+                               ("delegation","Delegation marker"),("error","unavailable")]:
+                page.select_option("#network",network)
+                page.fill("#address"," "+address+" ")
+                page.press("#address","Enter")
+                expect(page.locator("#notice" if mode=="error" else "#heading")).to_contain_text(label)
+                assert posts[-1]==dict(address=address,network=network)
+                if mode=="error": expect(page.locator("#out")).to_be_hidden()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.goto(origin+"/sample-report/369")
+        expect(page.locator("#tag")).to_contain_text("HISTORICAL")
+        page.close()
+    browser.close()
+assert len(posts)==20 and not errors,(posts,errors)
+print("20/20 browser scenarios plus invalid input and historical sample at both widths")

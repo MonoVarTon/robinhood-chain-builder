@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>369 Scan · Robinhood Chain address check</title>
+<meta name="description" content="Check an address on Robinhood Chain for runtime code, delegation markers and proxy storage. Free, read-only, no wallet required.">
+<link rel="stylesheet" href="/safety/app.css"><script defer src="/safety/app.js"></script></head>
+<body><header><a href="/safety/" class="brand"><b>369</b> Scan</a><span>Robinhood Chain · Beta</span></header>
+<main><section class="intro"><div><small>ONCHAIN ADDRESS CHECK</small><h1>Check before <br>you <em>interact.</em></h1>
+<p>See what code an address holds and where it may delegate control. No wallet or signature needed.</p></div>
+<form id="scan"><label for="network">Network</label><select id="network" required><option value="mainnet">Robinhood Chain · Mainnet</option><option value="testnet">Robinhood Chain · Testnet</option></select>
+<label for="address">Public address</label><input id="address" autocomplete="off" spellcheck="false" placeholder="0x…" required aria-describedby="notice">
+<button id="go">Scan for free <span aria-hidden="true">→</span></button>
+<div id="notice" role="status"></div>
+<a href="/sample-report/369">See the 369 sample report</a></form></section>
+<section id="out" hidden tabindex="-1" aria-labelledby="heading"><small id="tag"></small><h2 id="heading"></h2><p id="summary"></p><div id="cards"></div><div id="facts"></div>
+<p id="limits">This snapshot cannot establish ownership, token sellability, liquidity or the safety of a transaction. Custom proxy logic can go undetected.</p>
+<a id="explorer" target="_blank" rel="noopener noreferrer">View address in explorer ↗</a>
+<details><summary>What was unclear?</summary><p>Send only the field name and what you expected. Never send keys, wallet details or private links.</p><a href="mailto:hello@369aether.net?subject=369%20Scan%20feedback">Write feedback</a></details></section>
+<section class="guide"><article><small>01 / CODE</small><h3>What lives here?</h3>Look for runtime bytes or a delegation marker at a specific block.</article><article><small>02 / CONTROL</small><h3>Where does it point?</h3>Read implementation, admin and beacon slots when runtime code is present.</article><article><small>03 / LIMITS</small><h3>What is missing?</h3>Failed reads remain unknown. A zero slot alone cannot rule out upgrades.</article></section>
+</main><footer>Independent 369 Aether project. Automated observations only. No endorsement by Robinhood. <a href="https://scan.369aether.net/privacy.html">Privacy</a> · <a href="https://scan.369aether.net/scan">Existing reports</a></footer></body></html>

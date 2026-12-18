@@ -1,0 +1,88 @@
+// Stateless public reader. There is no payment, wallet, storage or AI binding.
+export const networks = {
+  mainnet: ['0x1237','https://robinhood.rpc.pinax.network/','https://robinhoodchain.blockscout.com'],
+  testnet: ['0xb626','https://robinhood-testnet.drpc.org/','https://explorer.testnet.chain.robinhood.com']
+} as const;
+const slots = {
+  implementation:'0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc',
+  admin:'0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103',
+  beacon:'0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50'
+};
+export function decodeSlot(raw: unknown) {
+  if (typeof raw !== 'string' || !/^0x0{24}[a-f0-9]{40}$/i.test(raw)) return {status:'unknown'};
+  if (/^0x0{64}$/i.test(raw)) return {status:'not_detected'};
+  return {status:'confirmed', address:'0x'+raw.slice(-40).toLowerCase()};
+}
+export function classify(code: unknown) {
+  if (typeof code !== 'string' || code.length>500002 || !/^0x(?:[a-f0-9]{2})*$/i.test(code)) throw Error('invalid code');
+  if (code.length===2) return {kind:'empty'};
+  if (/^0xef0100[0-9a-f]{40}$/i.test(code)) return {kind:'delegation',target:'0x'+code.slice(8).toLowerCase()};
+  if (/^0xef01/i.test(code)) return {kind:'unrecognized'};
+  return {kind:'runtime'};
+}
+type Rpc = (method:string, params:unknown[])=>Promise<unknown>;
+function header(raw:unknown,tag:string) {
+  const h=raw as {number:string;hash:string;timestamp:string};
+  if (typeof h?.number!=='string'||h.number.toLowerCase()!==tag||typeof h.hash!=='string'||!/^0x[a-f0-9]{64}$/i.test(h.hash)
+    ||typeof h.timestamp!=='string'||!/^0x[0-9a-f]{1,12}$/i.test(h.timestamp)) throw Error('invalid block');
+  return {hash:h.hash.toLowerCase(),time:new Date(Number(BigInt(h.timestamp))*1000).toISOString()};
+}
+export async function snapshot(address:string, network:keyof typeof networks, rpc:Rpc) {
+  const [chain,,explorer]=networks[network];
+  if (String(await rpc('eth_chainId',[])).toLowerCase()!==chain) throw Error('network mismatch');
+  const tag=await rpc('eth_blockNumber',[]);
+  if(typeof tag!=='string'||!/^0x(?:0|[1-9a-f][a-f0-9]{0,15})$/i.test(tag)) throw Error('invalid block number');
+  const block=tag.toLowerCase();
+  const readBlock=async()=>header(await rpc('eth_getBlockByNumber',[block,false]),block);
+  const before=await readBlock();
+  const code=await rpc('eth_getCode',[address,block]) as string;
+  const type=classify(code);
+  const bytes=Uint8Array.from(code.slice(2).match(/../g)??[],v=>parseInt(v,16));
+  const digest=bytes.length?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join(''):null;
+  const checks=type.kind==='runtime'?await Promise.all(Object.entries(slots).map(async ([name,key])=>({
+    name,key,...decodeSlot(await rpc('eth_getStorageAt',[address,key,block]).catch(()=>null))
+  }))):[];
+  const after=await readBlock();
+  if(before.hash!==after.hash||before.time!==after.time)throw Error('snapshot changed');
+  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks};
+}
+const recent=new Map<string,number[]>();
+export async function handleScan(req:Request) {
+  const fail=(error:string,status:number)=>Response.json({error},{status});
+  if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')??''))return fail('Expected JSON.',415);
+  if(req.headers.get('sec-fetch-site')==='cross-site')return fail('Open the scanner directly.',403);
+  const id=req.headers.get('cf-connecting-ip')||'local';
+  const now=Date.now(),times=(recent.get(id)??[]).filter(t=>t>now-60000);
+  if(times.length>=10)return fail('Please wait one minute before retrying.',429);
+  if(recent.size>=5000)recent.delete(recent.keys().next().value!);
+  recent.set(id,[...times,now]);
+  const reader=req.body?.getReader();
+  if(!reader)return fail('Enter an address.',400);
+  let raw='';
+  const decoder=new TextDecoder();
+  for(;;){
+    const {done,value}=await reader.read();
+    if(done)break;
+    raw+=decoder.decode(value);
+    if(raw.length>1024){void reader.cancel();return fail('Request too large.',413);}
+  }
+  let input;
+  try{input=JSON.parse(raw)}catch{return fail('Invalid request.',400)}
+  const address=typeof input?.address==='string'?input.address.trim():'';
+  const network=input?.network;
+  if(!/^0x[0-9a-fA-F]{40}$/.test(address))return fail('Enter 0x followed by 40 hexadecimal characters.',400);
+  if(network!=='mainnet'&&network!=='testnet')return fail('Choose mainnet or testnet.',400);
+  const net:keyof typeof networks=network;
+  const timeout=AbortSignal.timeout(18000);
+  const rpc:Rpc=async(method,params)=>{
+    const res=await fetch(networks[net][1],{method:'POST',redirect:'manual',signal:AbortSignal.any([timeout,AbortSignal.timeout(5500)]),
+      headers:{'content-type':'application/json','accept':'application/json'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+    if(!res.ok)throw Error('provider unavailable');
+    const data=await res.json() as {result:unknown;error?:unknown;id:number;jsonrpc:string};
+    if(data.error||data.id!==1||data.jsonrpc!=='2.0')throw Error('invalid response');
+    return data.result;
+  };
+  try{return Response.json(await snapshot(address,net,rpc))}
+  catch{return fail('Snapshot unavailable. The network, block or code could not be verified. Check the network and retry.',502)}
+}
