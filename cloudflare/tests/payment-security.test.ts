@@ -283,7 +283,7 @@ describe('payment adversarial invariants', () => {
     const wrongKey = await reconcileInvoice(new Request(`https://x/api/operator/reconcile/${id}`, { method: 'POST', headers: { 'x-operator-key': 'wrong' } }), { ...envFor(db), PAYMENT_OPERATOR_KEY: 'op-secret' }, id);
     assert.equal(wrongKey.status, 404);
     const ok = await reconcileInvoice(new Request(`https://x/api/operator/reconcile/${id}`, { method: 'POST', headers: { 'x-operator-key': 'op-secret' } }), { ...envFor(db), PAYMENT_OPERATOR_KEY: 'op-secret' }, id);
-    assert.equal(ok.status, 200);
+    assert.equal(ok.status, 404); // Correct key, missing invoice.
   });
 
   it('transitions an observed invoice to reorged when its canonical block changes', async () => {

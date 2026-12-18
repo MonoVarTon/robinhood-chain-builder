@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import { getInvoice, getPaidReport, verifyPayment, createInvoice, type PaymentEnv } from '../src/payment-api.js';
+import { reconcileInvoice, getInvoice, getPaidReport, verifyPayment, createInvoice, type PaymentEnv } from '../src/payment-api.js';
 
 const scanId = 'scan_12345678-1234-1234-1234-123456789012';
 const recipient = '0x' + 'Ab'.repeat(20);
@@ -462,4 +462,31 @@ test('paid report is bound to its scan and bearer, including after delivery', as
   assert.equal(report.report_hash, digest(report.json_report + '\n' + report.markdown_report));
   p.db.exec("UPDATE reports SET markdown_report='changed'");
   assert.equal((await p.report()).status, 500);
+});
+
+test('manual review only acknowledges one actual transition, without disclosing access', async t => {
+  const p = fixture(t);
+  const response = await p.issue('ETH');
+  assert.equal(response.ok, true);
+  const id = String(p.rows()[0].invoice_id);
+  const run = (invoice = id) => reconcileInvoice(new Request('https://local.invalid', {
+    method: 'POST', headers: { 'x-operator-key': 'fixture-only' },
+  }), { ...p.env, PAYMENT_OPERATOR_KEY: 'fixture-only' }, invoice);
+  assert.equal((await run('lg_' + crypto.randomUUID())).status, 404);
+  assert.equal((await run()).status, 409);
+  for (const reason of ['expired', 'mismatch', 'reorged', 'error']) {
+    p.db.prepare("UPDATE invoices SET status=?, fulfillment_status='manual_review', reconciled_at=NULL").run(reason);
+    const responses = await Promise.all([run(), run()]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+    const row = p.rows()[0];
+    assert.equal(row.fulfillment_status, 'refund_manual_review');
+    assert.equal(row.status, reason);
+    assert.ok(row.reconciled_at);
+    assert.deepEqual(await responses.find(r => r.ok)!.json(), { invoiceId: id, action: 'manual_review_only',
+      status: 'refund_manual_review', reason, recordedAt: row.reconciled_at });
+    assert.equal((await run()).status, 409);
+    assert.deepEqual(p.rows()[0], row);
+  }
+  p.db.exec("UPDATE invoices SET status='reorged', fulfillment_status='delivered', reconciled_at=NULL");
+  assert.equal((await run()).status, 409);
 });

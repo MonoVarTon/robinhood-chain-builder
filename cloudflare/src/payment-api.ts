@@ -322,6 +322,19 @@ export async function reconcileInvoice(request: Request, env: PaymentEnv, invoic
   const providedKey = request.headers.get('x-operator-key') ?? '';
   if (!providedKey || !(await constantTimeEqual(providedKey, env.PAYMENT_OPERATOR_KEY))) return json({ error: 'Not found.' }, 404);
   if (!/^lg_[0-9a-f-]{36}$/i.test(invoiceId)) return json({ error: 'Invalid invoiceId.' }, 400);
-  await env.PAYMENTS!.prepare("UPDATE invoices SET fulfillment_status='refund_manual_review', reconciled_at=?, updated_at=? WHERE invoice_id=? AND status IN ('expired','mismatch','reorged','error')").bind(new Date().toISOString(), new Date().toISOString(), invoiceId).run();
-  return json({ invoiceId, status: 'refund_manual_review', action: 'manual_review_only' });
+  const now = new Date().toISOString();
+  // Preserve payment evidence. The prior status is the queue reason, never a refund instruction.
+  const changed = await env.PAYMENTS!.prepare(`
+    UPDATE invoices SET fulfillment_status='refund_manual_review', reconciled_at=?, updated_at=?
+    WHERE invoice_id=? AND reconciled_at IS NULL AND fulfilled_at IS NULL AND fulfillment_ref IS NULL
+      AND fulfillment_status IN ('manual_review','refund_manual_review','awaiting_payment','awaiting_confirmations')
+      AND status IN ('expired','mismatch','reorged','error')
+    RETURNING status, reconciled_at
+  `).bind(now, now, invoiceId).first<{status: string; reconciled_at: string}>();
+  if (!changed) {
+    const exists = await env.PAYMENTS!.prepare('SELECT invoice_id FROM invoices WHERE invoice_id = ?').bind(invoiceId).first();
+    return exists ? json({ error: 'Already reviewed or ineligible for manual review.' }, 409) : json({ error: 'Not found.' }, 404);
+  }
+  return json({ invoiceId, status: 'refund_manual_review', action: 'manual_review_only',
+    reason: changed.status, recordedAt: changed.reconciled_at });
 }
