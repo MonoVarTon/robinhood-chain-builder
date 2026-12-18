@@ -4,3 +4,12 @@
 .tools{display:flex;gap:10px;flex-wrap:wrap}.tools button{width:auto;margin:0;font-size:14px}
 #clear{color:#7b281d;background:white;border-color:#7b281d}#counts{display:inline;width:auto}
 #diff{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:15px}#out h3{margin-top:26px}
+
+#demo{background:transparent;color:#174d4a;border:1px solid #327367;margin-top:10px}
+#liquidity{background:#112f33;color:#effdfa;padding:clamp(15px,3vw,32px);border-radius:20px;margin:22px 0;overflow-wrap:anywhere}
+#liquidity small,#liquidity h3,#liquidity summary{color:#9cebd6}#liquidity p{color:#d0e6e4;font-size:15px}
+#liquidity table{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left;font-size:clamp(12px,2vw,16px);font-variant-numeric:tabular-nums}
+#liquidity td,#liquidity th{border-bottom:1px solid #36605d;padding:10px 6px;vertical-align:top}
+#liquidity td:last-child{color:#b1fa85}#liquidity th:first-child{width:24%}
+#liquidity code{color:inherit;background:transparent}#liquidity details{background:transparent}
+#liquidity a{color:#9cebd6}

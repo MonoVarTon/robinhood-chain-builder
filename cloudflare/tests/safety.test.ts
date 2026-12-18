@@ -101,3 +101,54 @@ test('a claimed member requires a positive hasRole read at the pinned block',asy
     assert.equal(r.roles[1].count,null);assert.equal(r.pending.address,addr);
   }
 });
+
+import {depth,principal,poolKey} from '../src/liquidity.js';
+const token369='0xde4a70d9c0d0623cf8784e671e2c8e756508d211';
+const w=(v:bigint)=>v.toString(16).padStart(64,'0');
+test('pool profile, quote direction, sizes and isolated quote failure',async()=>{
+ const sizes:bigint[]=[];
+ const r=await depth(token369,'0x1',async(m,p)=>{
+   assert.equal(m,'eth_call');assert.equal(p[1],'0x1');
+   const {data}=p[0] as {data:string};
+   if(data.startsWith('0xc815641c'))return '0x'+w(1n<<96n)+w(0n).repeat(3);
+   if(data.startsWith('0xfa6793d5'))return '0x'+w(55n);
+   if(data.startsWith('0xaa9d21cb')){
+     const words=data.slice(10).match(/.{64}/g)!;
+     assert.equal(words[6],w(0n));assert.equal(words[8],w(256n));
+     sizes.push(BigInt('0x'+words[7]));if(sizes.length===2)throw Error();
+     return '0x'+w(9n)+w(1n);
+   }
+   return null;
+ },'1000000000');
+ assert.equal(r.id,'0x94558a7c87432eb940e106f3b163beba9909ec35f184fa31673c05daf4341fc7');
+ assert.deepEqual(sizes,[10000n,100000n,1000000n]);
+ assert.deepEqual(r.quotes?.map(x=>x.out),['9',null,'9']);
+ assert.equal(r.position,null);
+});
+test('missing pool, malformed response and absent market data are distinct',async()=>{
+ for(const [v,status] of [[zero+'0'.repeat(192),'uninitialized'],[zero,'unknown'],[null,'unknown']] as const){
+  const r=await depth(addr,'0x1',async()=>v,'1000');
+  assert.equal(r.status,status);assert.equal(r.quotes,undefined);
+ }
+});
+test('position principal uses integer math and rejects boundary prices',()=>{
+ assert.equal(principal(0n,10n),null);assert.equal(principal(1927678248329847372080333878109930n,1n),null);
+ assert.equal(principal(1n<<96n,1000n),'999');
+});
+
+test('launch NFT must match the full pool key and range, custody remains independent',async()=>{
+ const info='94558a7c87432eb940e106f3b163beba9909ec35f184fa3167031510f2766000';
+ for(const mode of ['ok','foreign','boundary','missing','unreadable']){
+  const r=await depth(token369,'0x1',async(m,p)=>{
+    const sig=(p[0] as {data:string}).data.slice(0,10);
+    if(mode==='unreadable')throw Error('timeout');
+    if(sig==='0xc815641c')return '0x'+w(1n<<96n)+w(mode==='boundary'?202000n:0n)+w(0n).repeat(2);
+    if(sig==='0x7ba03aad')return '0x'+poolKey(mode==='foreign'?addr:token369)+info;
+    return '0x'+w(1000n);
+  },'1000000000',mode==='missing'?undefined:'0xa147624fd91da5586ed01506ddf598888e7a4631');
+  if(mode==='unreadable'){assert.equal(r.status,'unknown');continue}
+  if(mode==='foreign'){assert.equal(r.position,null);continue}
+  assert.equal(r.position?.locker,mode==='missing'?null:true);
+  assert.equal(r.position?.eth,mode==='boundary'?null:'999');
+ }
+});

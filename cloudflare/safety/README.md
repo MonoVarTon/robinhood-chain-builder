@@ -34,3 +34,15 @@ For enumerable access controls the report shows the count and checks the first r
 Changing source consent stops monitoring and preserves the report. Save a fresh baseline when switching from rules 2 to 3. Source status is excluded from change alerts because the registry can change independently. The scan address, role counts and member addresses are never sent to the aggregate counter.
 
 Release checks cover the browser opt-in, malformed and oversized registry responses, network mismatches, and unconfirmed members. A UI regression where toggling consent hid the previous report was fixed. The existing paid service is outside this release.
+
+## 2026-12-18 · Reader rules 4 · ETH depth
+
+Try [the live check](https://scan.369aether.net/safety/) and choose **Check live ETH / 369 liquidity**. It makes only read calls. The historical sample remains static until you run a fresh check. Save a new baseline for rules 4.
+
+For mainnet contracts reporting positive supply, the reader derives one [Pons](https://docs.ponsfamily.com/v3/pool-and-liquidity) profile from native ETH, the submitted token, fee tier 0, tick spacing 200 and hook 0xb496109611aafb4f4b3792fff19f7bc80e5d65cc. Other hooks, quote currencies, venues and holder rankings are outside this check. An uninitialized profile cannot rule out other markets. StateView, PositionManager and Quoter use the [Robinhood Chain deployments](https://developers.uniswap.org/docs/protocols/v4/deployments). A holder balance at a shared manager is never a reserve estimate.
+
+Three independent token-to-ETH requests use 0.001%, 0.01% and 0.1% of reported supply, rounded down to whole base units. They share the snapshot block. The quote excludes gas and cannot prove a complete fill or successful transfer. An unsupported size or failed call stays unknown. Hook fees can apply even with a zero fee tier.
+
+For ETH / 369 only, match the full key and tick range of NFT 4440523 before estimating principal. In range, ETH principal in wei is the floor of L × 2^96 × (B − P) / (B × P), where P and B are current and upper square root prices in Q96 units. The estimate excludes uncollected fees and other positions. Locker ownership is a point-in-time observation. No withdrawal guarantee is inferred.
+
+At block 141030078 the position held approximately 0.002688 ETH principal. A quote for one million tokens returned approximately 0.001659 ETH. Values can change. No transaction was sent. Tests include a wrong key, boundary tick, missing owner, RPC failure and an isolated quote failure.

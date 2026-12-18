@@ -1,3 +1,4 @@
+import {depth} from './liquidity.js';
 // Stateless onchain reader. Anonymous event totals live in a separate module.
 export const networks = {
   mainnet: ['0x1237','https://robinhood.rpc.pinax.network/','https://robinhoodchain.blockscout.com'],
@@ -43,7 +44,7 @@ export async function inspectControls(address:string,block:string,rpc:Rpc,main:b
   const own=main&&address.toLowerCase()===ownToken;
   const [owner,supply,decimals,paused,balance,position]=await Promise.all([
     word(address,'8da5cb5b'),word(address,'18160ddd'),word(address,'313ce567'),word(address,'5c975abb'),
-    own?word(address,'70a08231'+pool.slice(2).padStart(64,'0')):null,
+    main?word(address,'70a08231'+pool.slice(2).padStart(64,'0')):null,
     own?word(positionManager,'6352211e'+(4440523).toString(16).padStart(64,'0')):null
   ]);
   const zeros='0'.repeat(64);
@@ -94,7 +95,8 @@ export async function inspectControls(address:string,block:string,rpc:Rpc,main:b
   return {roles,pending:decodeSlot(pending),owner:decodeSlot(owner),supply:supply?BigInt(supply).toString():null,
     decimals:decimals&&BigInt(decimals)<=255n?Number(BigInt(decimals)):null,
     paused:paused&&BigInt(paused)<=1n?Boolean(BigInt(paused)):null,path,observations,
-    pool:own?{address:pool,balance:balance?BigInt(balance).toString():null,position:decodeSlot(position)}:null};
+    market:main&&supply&&BigInt(supply)>0n?await depth(address,block,rpc,BigInt(supply).toString(),decodeSlot(position).address):null,
+    pool:main&&(own||supply&&BigInt(supply)>0n)?{address:pool,balance:balance?BigInt(balance).toString():null,position:decodeSlot(position)}:null};
 }
 export async function snapshot(address:string, network:keyof typeof networks, rpc:Rpc) {
   const [chain,,explorer]=networks[network];
@@ -113,7 +115,7 @@ export async function snapshot(address:string, network:keyof typeof networks, rp
   const controls=type.kind==='runtime'?await inspectControls(address,block,rpc,network==='mainnet',checks,code):null;
   const after=await readBlock();
   if(before.hash!==after.hash||before.time!==after.time)throw Error('snapshot changed');
-  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks,controls,rules:3};
+  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks,controls,rules:4};
 }
 // Only a matching record for this chain, address and pinned runtime can yield a match.
 export async function sourceStatus(chain:number,address:string,digest:string){

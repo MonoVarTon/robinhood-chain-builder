@@ -36,6 +36,7 @@ function render(r,sample=false){
   if(r.hash)fact('Block hash · '+r.time,r.hash);
   if(r.digest)fact('Code SHA-256',r.digest);
   $('explorer').href=r.explorer+'/address/'+r.address;
+  showDepth(r);
   displayControls(r);
   $('out').hidden=false;
   if(!watching)$('out').focus();
@@ -57,6 +58,33 @@ $('counts').onchange=()=>{try{sessionStorage.setItem('369.counts',$('counts').ch
 $('pons').onclick=()=>count('pons');
 for(const link of document.querySelectorAll('a[href="/sample-report/369"]'))if(source!=='direct')link.href+='?ref='+source;
 const amount=(n,d)=>{if(n==null)return 'Unknown';if(d==null||d>36)return n+' base units';if(!d)return n;const raw=n.padStart(d+1,'0');return raw.slice(0,-d)+(('.'+raw.slice(-d)).replace(/0+$/,'').replace(/\.$/,''))};
+function showDepth(r){
+ const panel=$('liquidity'),m=r.controls?.market;
+ panel.replaceChildren();panel.hidden=!m;
+ if(!m)return;
+ const add=(tag,text)=>panel.append(node(tag,text));
+ add('small','LIQUIDITY / ETH · PONS V4 PROFILE');
+ add('h3','What could a sale return?');
+ if(m.status==='found'){
+   add('p',m.active===null?'Active liquidity unknown':m.active==='0'?'No active liquidity at the current tick.':'Active liquidity at tick '+m.tick+'.');
+   const table=document.createElement('table');
+   const row=(tag,items)=>{const tr=document.createElement('tr');for(const s of items)tr.append(node(tag,s));table.append(tr)};
+   row('th',['Supply','Requested tokens','ETH quoted']);
+   for(const quote of m.quotes)row('td',[(100/quote.divisor)+'%',quote.input==='0'?'Too small':amount(quote.input,r.controls.decimals),quote.out===null?'Unknown':amount(quote.out,18)]);
+   panel.append(table);
+   add('p','Read-only quotes for the requested sizes. Gas excluded. A quote can include a partial fill and does not prove that your wallet can sell. Unknown does not mean zero.');
+   const pos=m.position;
+   if(pos){
+     add('h3','Position #4440523 · '+(pos.inRange?'in range':'out of range'));
+     add('p',pos.eth===null?'ETH principal unknown.':'Estimated ETH principal in this position only: '+amount(pos.eth,18)+' ETH. Excludes uncollected fees.');
+     add('p',pos.locker===true?'Owner matches the Pons locker address. The scanner has not audited withdrawal permissions.':pos.locker===false?'Owner differs from the expected locker. Verify custody.':'Position custody unknown.');
+     const doc=node('a','Read the Pons custody and range documentation');
+     doc.href='https://docs.ponsfamily.com/v3/pool-and-liquidity';doc.rel='noreferrer noopener';doc.target='_blank';panel.append(doc);
+   }
+ }else add('p',m.status==='uninitialized'?'No initialized pool for this ETH pair and hook. Other pools may exist.':'Pool state unavailable. Retry later.');
+ const d=document.createElement('details');d.append(node('summary','Pool ID and scope'),node('code',m.id),node('p','Robinhood mainnet · native ETH · fee tier 0 · spacing 200 · one hook. Hook fees may apply. Other pools and holder rankings are outside this check.'));
+ panel.append(d);
+}
 function displayControls(r){
   const c=r.controls;if(!c)return;
   const title=s=>$('facts').append(node('h3',s));
@@ -82,7 +110,7 @@ function displayControls(r){
     fact('Uniswap v4 shared PoolManager',c.pool.address);
     const portion=c.pool.balance!==null&&BigInt(c.supply||0)>0n?Number(BigInt(c.pool.balance)*10000n/BigInt(c.supply))/100:null;
     fact('Reported balance at shared manager',amount(c.pool.balance,c.decimals)+(portion===null?'':' · '+portion+'% of supply'));
-    fact('Reported owner of position 4440523',c.pool.position.address||'Unknown');
+    if(c.market?.position)fact('Reported owner of position 4440523',c.pool.position.address||'Unknown');
     $('facts').append(node('p','This address can hold assets for multiple pools. Its token balance does not measure sellable liquidity. Position ownership alone does not prove a lock or its duration.'));
   }
 }
@@ -91,7 +119,8 @@ function values(r){
  const c=r.controls;
  const roles={};
  for(const role of c?.roles||[]){roles[role.name+' count']=role.count;roles[role.name+' first']=role.count==='0'?'none':role.first}
- return {...roles,pending:c?.pending?.address||c?.pending?.status,type:r.kind,code:r.digest,delegation:r.target,implementation:r.checks[0]?.address||r.checks[0]?.status,admin:r.checks[1]?.address||r.checks[1]?.status,beacon:r.checks[2]?.address||r.checks[2]?.status,owner:c?.owner.address||c?.owner.status,paused:c?.paused,supply:c?.supply,decimals:c?.decimals,position:c?.pool?.position.address,target:c?.path.some(h=>h.kind==='unknown')?'unknown':JSON.stringify(c?.path||[])};
+ const market=c?.market;
+ return {...roles,activeLiquidity:market?.active,positionLiquidity:market?.position?.liquidity,pending:c?.pending?.address||c?.pending?.status,type:r.kind,code:r.digest,delegation:r.target,implementation:r.checks[0]?.address||r.checks[0]?.status,admin:r.checks[1]?.address||r.checks[1]?.status,beacon:r.checks[2]?.address||r.checks[2]?.status,owner:c?.owner.address||c?.owner.status,paused:c?.paused,supply:c?.supply,decimals:c?.decimals,position:c?.pool?.position.address,target:c?.path.some(h=>h.kind==='unknown')?'unknown':JSON.stringify(c?.path||[])};
 }
 function valid(b){return b&&typeof b.block==='string'&&/^[0-9]{1,32}$/.test(b.block)&&/^0x[a-f0-9]{64}$/i.test(b.hash)&&b.fields&&typeof b.fields==='object'&&!Array.isArray(b.fields)&&Object.values(b.fields).every(v=>v===null||['string','number','boolean'].includes(typeof v))}
 function compare(){
@@ -126,6 +155,9 @@ if(location.pathname==='/sample-report/369'){
   $('address').value=sample.address;
   render(sample,true);
 }
+$('demo').onclick=()=>{
+ stop();$('address').value=sample.address;$('network').value='mainnet';$('scan').requestSubmit();
+};
 $('scan').addEventListener('input',event=>{stop();if(event.target===$('source'))return;current=null;$('watch').hidden=true;$('out').hidden=true;$('notice').textContent=''});
 $('scan').addEventListener('submit',async event=>{
   event.preventDefault();
