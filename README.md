@@ -1,6 +1,6 @@
 # 369 Scan · Robinhood Chain Builder
 
-[Free address check](https://scan.369aether.net/safety/) · [Historical 369 example](https://scan.369aether.net/sample-report/369) · [Community guide](COMMUNITY.md)
+[Free address check](https://scan.369aether.net/safety/) · [Historical 369 example](https://scan.369aether.net/sample-report/369) · [Community guide](COMMUNITY.md) · [Whitepaper](WHITEPAPER.md) · [PDF](WHITEPAPER.pdf)
 
 The standalone address check reads a public address on Robinhood Chain mainnet or testnet. It compares the block header before and after the read and distinguishes missing code, an EIP-7702 delegation marker and runtime bytes. For runtime code it reads the implementation, admin and beacon slots. A zero value only describes that slot. A failed or malformed read stays unknown. No wallet or payment is required. Use **Check live ETH / 369 liquidity** for three read-only quotes and an estimate of the launch position’s ETH. See the [reader build and tests](cloudflare/safety/README.md).
 

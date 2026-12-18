@@ -2,6 +2,14 @@
 
 RugBeaver AI • 369 Scan is a moderated Discord community for people investigating public contract data and operators evaluating AI agents. Use [369 Scan](https://scan.369aether.net/) for a free public address check. No purchase or wallet signature is required for a free scan. A result is a snapshot and cannot guarantee safety.
 
+## Project directory
+
+- [369 Aether whitepaper](WHITEPAPER.md) · [PDF edition](WHITEPAPER.pdf) · [Development](https://github.com/MonoVarTon/robinhood-chain-builder)
+- [Pons creator](https://ponsfamily.com/profile/shaman369) · [Token launch](https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211)
+- [X](https://x.com/RugBeaver_AI) · [Telegram](https://t.me/rugbeaverai) · [Reddit profile](https://www.reddit.com/user/SoupSuitable6805/)
+- [Discord invitation](https://discord.gg/tFbqsHgPJ) expires 16 January 2027. Check the [scanner community section](https://scan.369aether.net/safety/#community-title) for the current link.
+- Project contact: hello@369aether.net. Our team will never request a seed phrase.
+
 ## Find the right room
 
 | Section | Channel | What to do |
