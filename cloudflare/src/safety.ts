@@ -1,4 +1,4 @@
-// Stateless public reader. There is no payment, wallet, storage or AI binding.
+// Stateless onchain reader. Anonymous event totals live in a separate module.
 export const networks = {
   mainnet: ['0x1237','https://robinhood.rpc.pinax.network/','https://robinhoodchain.blockscout.com'],
   testnet: ['0xb626','https://robinhood-testnet.drpc.org/','https://explorer.testnet.chain.robinhood.com']
@@ -27,6 +27,58 @@ function header(raw:unknown,tag:string) {
     ||typeof h.timestamp!=='string'||!/^0x[0-9a-f]{1,12}$/i.test(h.timestamp)) throw Error('invalid block');
   return {hash:h.hash.toLowerCase(),time:new Date(Number(BigInt(h.timestamp))*1000).toISOString()};
 }
+async function codeHash(code:string){
+  const bytes=Uint8Array.from(code.slice(2).match(/../g)??[],v=>parseInt(v,16));
+  return bytes.length?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join(''):null;
+}
+const pool='0x8366a39cc670b4001a1121b8f6a443a643e40951';
+const positionManager='0x58daec3116aae6d93017baaea7749052e8a04fa7';
+const ownToken='0xde4a70d9c0d0623cf8784e671e2c8e756508d211';
+export async function inspectControls(address:string,block:string,rpc:Rpc,main:boolean,checks:ReturnType<typeof decodeSlot>[],code:string) {
+  // No arbitrary calldata from the caller. Decode one ABI word or report missing evidence.
+  async function word(to:string,data:string){
+    const v=await rpc('eth_call',[{to,data:'0x'+data,gas:'0x30d40'},block]).catch(()=>null);
+    return typeof v==='string'&&/^0x[a-f0-9]{64}$/i.test(v)?v:null;
+  }
+  const own=main&&address.toLowerCase()===ownToken;
+  const [owner,supply,decimals,paused,balance,position]=await Promise.all([
+    word(address,'8da5cb5b'),word(address,'18160ddd'),word(address,'313ce567'),word(address,'5c975abb'),
+    own?word(address,'70a08231'+pool.slice(2).padStart(64,'0')):null,
+    own?word(positionManager,'6352211e'+(4440523).toString(16).padStart(64,'0')):null
+  ]);
+  const seen=new Set([address.toLowerCase()]);
+  const path:{via:string,address:string|null,kind:string,digest?:string|null}[]=[];
+  let next=checks[0]?.address;
+  let beacon=checks[2]?.address;
+  for(let hop=0;hop<2;hop++){
+    let via='implementation';
+    if(!next&&beacon){
+      via='beacon '+beacon;
+      next=decodeSlot(await word(beacon,'5c60da1b')).address;
+      if(!next){path.push({via,address:null,kind:'unknown'});break}
+    }
+    if(!next)break;
+    if(seen.has(next)){path.push({via,address:next,kind:'cycle'});break}
+    seen.add(next);
+    try{
+      const runtime=await rpc('eth_getCode',[next,block]) as string;
+      const kind=classify(runtime).kind;
+      path.push({via,address:next,kind,digest:await codeHash(runtime)});
+      if(kind!=='runtime'||hop===1)break;
+      const target=next;
+      const values=await Promise.all([slots.implementation,slots.beacon].map(async key=>
+        decodeSlot(await rpc('eth_getStorageAt',[target,key,block]).catch(()=>null))));
+      next=values[0].address;beacon=values[1].address;
+      if(!next&&!beacon&&values.some(v=>v.status==='unknown'))path.push({via:'nested slots',address:null,kind:'unknown'});
+    }catch{path.push({via,address:next??null,kind:'unknown'});break}
+  }
+  const observations=Object.entries({mint:'40c10f19',pause:'8456cb59',unpause:'3f4ba83a',blacklist:'f9f92be4',transferOwnership:'f2fde38b'})
+    .filter(([,hex])=>code.toLowerCase().includes('63'+hex)).map(([name])=>name);
+  return {owner:decodeSlot(owner),supply:supply?BigInt(supply).toString():null,
+    decimals:decimals&&BigInt(decimals)<=255n?Number(BigInt(decimals)):null,
+    paused:paused&&BigInt(paused)<=1n?Boolean(BigInt(paused)):null,path,observations,
+    pool:own?{address:pool,balance:balance?BigInt(balance).toString():null,position:decodeSlot(position)}:null};
+}
 export async function snapshot(address:string, network:keyof typeof networks, rpc:Rpc) {
   const [chain,,explorer]=networks[network];
   if (String(await rpc('eth_chainId',[])).toLowerCase()!==chain) throw Error('network mismatch');
@@ -37,14 +89,14 @@ export async function snapshot(address:string, network:keyof typeof networks, rp
   const before=await readBlock();
   const code=await rpc('eth_getCode',[address,block]) as string;
   const type=classify(code);
-  const bytes=Uint8Array.from(code.slice(2).match(/../g)??[],v=>parseInt(v,16));
-  const digest=bytes.length?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join(''):null;
+  const digest=await codeHash(code);
   const checks=type.kind==='runtime'?await Promise.all(Object.entries(slots).map(async ([name,key])=>({
     name,key,...decodeSlot(await rpc('eth_getStorageAt',[address,key,block]).catch(()=>null))
   }))):[];
+  const controls=type.kind==='runtime'?await inspectControls(address,block,rpc,network==='mainnet',checks,code):null;
   const after=await readBlock();
   if(before.hash!==after.hash||before.time!==after.time)throw Error('snapshot changed');
-  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks};
+  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks,controls,rules:2};
 }
 const recent=new Map<string,number[]>();
 export async function handleScan(req:Request) {

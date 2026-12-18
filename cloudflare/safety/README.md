@@ -1,6 +1,6 @@
 # 369 Scan · standalone address reader
 
-This worker serves `/safety/`, its CSS and JavaScript, a JSON POST at `/safety/check` and the historical example at `/sample-report/369`. It uses no wallet, database, private API key or checkout. The public address and block are read through the selected network provider. The edge rate limiter is local to each running isolate. Provider and platform logs are outside this reader.
+This worker serves `/safety/`, its CSS and JavaScript, a JSON POST at `/safety/check` and the historical example at `/sample-report/369`. No wallet, checkout or API key is involved. Only optional aggregate counts use a separate D1 binding called COUNTS (metrics.sql). The browser stores one comparison baseline only on request. Delete it using Delete baseline or clear site data. Monitoring checks every five minutes in a visible tab and stops on error or close. The public address and block are read through the selected network provider. The edge rate limiter is local to each running isolate. Provider and platform logs are outside this reader.
 
 Run from cloudflare with Node 26 and the lockfile dependencies installed.
 
@@ -9,11 +9,18 @@ npm ci
 npm run typecheck
 npm test
 node scripts/build-safety.mjs ../safety.mjs
+node tests/safety-counts.mjs ../safety.mjs
 python tests/safety-ui.py
 ```
 
-The last test needs Playwright for Python and Chromium. It intercepts all network calls. Deploy the ES module separately from the existing scanner. Keep the routes limited to the two paths above. The module exposes no payment endpoints.
+The last test needs Playwright for Python and Chromium. It intercepts all network calls. Deploy the ES module separately from the existing scanner. Use routes `scan.369aether.net/safety/*` and `scan.369aether.net/sample-report/369*`. The trailing wildcard lets query strings reach the reader. Its path allowlist rejects additional suffixes. Smoke-test the sample both with and without `?ref=discord` (200) and the suffixes `0` and `/extra` (404). Initialize the dedicated COUNTS database from metrics.sql. Use separate databases for staging and production. The module exposes no payment endpoints.
 
 ## Interpretation
 
 The reader matches the 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) marker and reads three [EIP-1967](https://eips.ethereum.org/EIPS/eip-1967) slots for ordinary runtime bytes. A nonzero padded address alone cannot prove permissions. The snapshot uses a single RPC provider and is not a proof of finality. The historical digest in the sample belongs to our own token. A matching digest does not establish safety.
+
+## Scope and attribution
+
+The reader checks up to two targets. A separate target's own storage does not necessarily represent delegatecall execution. Read-only calls report the contract's responses. Simple byte patterns can be coincidental. No roles, source verification, sellability or liquidity guarantees are inferred. The position lookup on our own token is for the specific historical position only.
+
+Counting requires opt-in and accepts predefined categories only. These are event counts, not unique visitors or purchases. A referral code does not verify a visitor's identity. Monitoring uses browser timers and does not operate when the page is closed.

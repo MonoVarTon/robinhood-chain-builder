@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {snapshot, classify, decodeSlot,handleScan} from '../src/safety.js';
+import {inspectControls,snapshot, classify, decodeSlot,handleScan} from '../src/safety.js';
 const addr='0x'+'ab'.repeat(20);
 const zero='0x'+'0'.repeat(64);
 const marker='0xef0100'+addr.slice(2);
@@ -25,6 +25,7 @@ for(const network of ['mainnet','testnet'] as const)for(const kind of ['empty','
       }
       assert.equal(params.at(-1),'0x56');
       if(method==='eth_getCode')return kind==='empty'?'0x':kind==='delegation'?marker:'0x6000';
+      if(method==='eth_call')return null;
       assert.equal(method,'eth_getStorageAt');reads++;
       if(kind==='partial'&&reads===2)throw Error('timeout');
       return kind==='proxy'&&reads===1?'0x'+'0'.repeat(24)+addr.slice(2):zero;
@@ -47,4 +48,25 @@ test('reject invalid inputs and de-identify provider errors',async t=>{
   assert.equal((await post(JSON.stringify({address:addr,network:'invalid'}))).status,400);
   const r=await post(JSON.stringify({address:addr,network:'mainnet'}));
   assert.equal(r.status,502);assert.doesNotMatch(await r.text(),/sensitive/);
+});
+
+test('beacon resolves to code, stops at a cycle, reads token calls at one block',async()=>{
+  const b='0x'+'bc'.repeat(20),impl='0x'+'cd'.repeat(20);
+  const r=await inspectControls(addr,'0x42',async (m,p)=>{
+    assert.equal(p.at(-1),'0x42');
+    if(m==='eth_getCode')return '0x6000';
+    if(m==='eth_getStorageAt')return '0x'+'0'.repeat(24)+addr.slice(2);
+    const f=p[0] as {data:string};
+    if(f.data==='0x5c60da1b')return '0x'+'0'.repeat(24)+impl.slice(2);
+    if(f.data==='0x5c975abb')return '0x'+'0'.repeat(63)+'2';
+    return zero;
+  },true,[decodeSlot(zero),decodeSlot(zero),{status:'confirmed',address:b}],'0x6340c10f19');
+  assert.equal(r.path[0].address,impl);assert.equal(r.path[1].kind,'cycle');
+  assert.equal(r.paused,null);assert.equal(r.supply,'0');assert.equal(r.pool,null);
+  assert.deepEqual(r.observations,['mint']);
+});
+test('unavailable token calls cannot prove zero balance or no owner',async()=>{
+ const r=await inspectControls('0xde4a70d9c0d0623cf8784e671e2c8e756508d211','0x2',async()=>{throw Error()},true,[],'0x60');
+ assert.equal(r.owner.status,'unknown');assert.equal(r.pool?.balance,null);assert.equal(r.supply,null);
+ assert.equal(r.pool?.position.status,'unknown');
 });

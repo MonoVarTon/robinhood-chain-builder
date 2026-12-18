@@ -36,14 +36,86 @@ function render(r,sample=false){
   if(r.hash)fact('Block hash · '+r.time,r.hash);
   if(r.digest)fact('Code SHA-256',r.digest);
   $('explorer').href=r.explorer+'/address/'+r.address;
-  $('out').hidden=false;$('out').focus();
+  displayControls(r);
+  $('out').hidden=false;
+  if(!watching)$('out').focus();
+  current=sample?null:r;
+  $('watch').hidden=sample;
+  if(current)compare();
 }
 const sample={kind:'runtime',network:'mainnet',chainId:4663,block:'140210328',address:'0xde4a70d9c0d0623cf8784e671e2c8e756508d211',digest:'26435589301706b0d67c1478eb1437130672ce6409309f2922528bf37a8fa5b9',checks:[],explorer:'https://robinhoodchain.blockscout.com'};
+const ref=new URLSearchParams(location.search).get('ref');
+const source=['x','tg','discord','github','pons','reddit'].includes(ref)?ref:'direct';
+const storageKey='369.baseline.v2';
+let current=null,watching=false,timer,scans=0;
+try{$('counts').checked=sessionStorage.getItem('369.counts')==='yes'}catch{}
+function count(event){
+  if(!$('counts').checked||navigator.doNotTrack==='1'||navigator.globalPrivacyControl)return;
+  fetch('/safety/count',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source,event}),keepalive:true}).catch(()=>{});
+}
+$('counts').onchange=()=>{try{sessionStorage.setItem('369.counts',$('counts').checked?'yes':'no')}catch{};count('optin');count(location.pathname==='/sample-report/369'?'sample':'visit')};
+$('pons').onclick=()=>count('pons');
+for(const link of document.querySelectorAll('a[href="/sample-report/369"]'))if(source!=='direct')link.href+='?ref='+source;
+const amount=(n,d)=>{if(n==null)return 'Unknown';if(d==null||d>36)return n+' base units';if(!d)return n;const raw=n.padStart(d+1,'0');return raw.slice(0,-d)+(('.'+raw.slice(-d)).replace(/0+$/,'').replace(/\.$/,''))};
+function displayControls(r){
+  const c=r.controls;if(!c)return;
+  const title=s=>$('facts').append(node('h3',s));
+  title('Control & upgrade evidence');
+  fact('Reported owner · owner()',c.owner.address||(c.owner.status==='unknown'?'Unknown or unsupported':'Zero address'));
+  fact('Reported pause · paused()',c.paused===null?'Unknown or unsupported':c.paused?'Paused':'Not paused');
+  for(const hop of c.path)fact('Target via '+hop.via,(hop.address||'Unresolved')+' · '+hop.kind+(hop.digest?' · SHA-256 '+hop.digest:''));
+  fact('Possible selector patterns in the submitted code',c.observations.join(', ')||'None matched by this limited check');
+  $('facts').append(node('p','Patterns do not prove that a function is callable. Owner and pause values are self-reported. Target storage is shown up to two hops and may differ from the actual execution path. Roles, custom restrictions and taxes remain unverified.'));
+  title('Token observations');
+  fact('Reported supply · totalSupply()',amount(c.supply,c.decimals));
+  fact('Reported decimals',c.decimals??'Unknown');
+  if(c.pool){
+    fact('Uniswap v4 shared PoolManager',c.pool.address);
+    const portion=c.pool.balance!==null&&BigInt(c.supply||0)>0n?Number(BigInt(c.pool.balance)*10000n/BigInt(c.supply))/100:null;
+    fact('Reported balance at shared manager',amount(c.pool.balance,c.decimals)+(portion===null?'':' · '+portion+'% of supply'));
+    fact('Reported owner of position 4440523',c.pool.position.address||'Unknown');
+    $('facts').append(node('p','This address can hold assets for multiple pools. Its token balance does not measure sellable liquidity. Position ownership alone does not prove a lock or its duration.'));
+  }
+}
+function stop(){clearInterval(timer);watching=false;$('monitor').textContent='Start monitoring'}
+function values(r){
+ const c=r.controls;
+ return {type:r.kind,code:r.digest,delegation:r.target,implementation:r.checks[0]?.address||r.checks[0]?.status,admin:r.checks[1]?.address||r.checks[1]?.status,beacon:r.checks[2]?.address||r.checks[2]?.status,owner:c?.owner.address||c?.owner.status,paused:c?.paused,supply:c?.supply,decimals:c?.decimals,position:c?.pool?.position.address,target:c?.path.some(h=>h.kind==='unknown')?'unknown':JSON.stringify(c?.path||[])};
+}
+function valid(b){return b&&typeof b.block==='string'&&/^[0-9]{1,32}$/.test(b.block)&&/^0x[a-f0-9]{64}$/i.test(b.hash)&&b.fields&&typeof b.fields==='object'&&!Array.isArray(b.fields)&&Object.values(b.fields).every(v=>v===null||['string','number','boolean'].includes(typeof v))}
+function compare(){
+ let prev;
+ try{prev=JSON.parse(localStorage.getItem(storageKey)||'null')}catch{$('diff').textContent='Cannot read browser storage.';return}
+ if(!prev){$('diff').textContent='No baseline saved.';return}
+ const r=current;
+ if(!valid(prev)){$('diff').textContent='Invalid baseline. Delete or replace it.';stop();return}
+ if(!r||prev.network!==r.network||prev.address!==r.address.toLowerCase()||prev.rules!==r.rules||!prev.fields){$('diff').textContent='Baseline belongs to a different address, network or rule set.';return}
+ if(BigInt(r.block)<BigInt(prev.block)||r.block===prev.block&&r.hash!==prev.hash){$('diff').textContent='Block history differs. Reload and verify the source.';return}
+ if(prev.block===r.block&&JSON.stringify(prev.fields)!==JSON.stringify(values(r))){
+   $('diff').textContent='Conflicting reads at the same block. Verify independently.';return;
+ }
+ const changes=[],unknown=[];
+ for(const [key,v] of Object.entries(values(r))){
+  const old=prev.fields[key];if(old===undefined&&v===undefined)continue;
+  if([old,v].some(n=>n==null||n==='unknown'))unknown.push(key);
+  else if(old!==v)changes.push(key+' · '+old+' → '+v);
+ }
+ $('diff').textContent=['Blocks '+prev.block+' → '+r.block,changes.length?changes.join('\n'):'No change in comparable fields.',unknown.length?'Unresolved: '+unknown.join(', '):''].join('\n');
+}
+$('save').onclick=()=>{if(!current)return;try{const {network,address,rules,block,hash}=current;localStorage.setItem(storageKey,JSON.stringify({network,address:address.toLowerCase(),rules,block,hash,fields:values(current)}));compare();count('baseline')}catch{$('diff').textContent='Saving unavailable in this browser.'}};
+$('clear').onclick=()=>{stop();try{localStorage.removeItem(storageKey);compare()}catch{$('diff').textContent='Clear this site’s storage in browser settings.'}};
+$('monitor').onclick=()=>{
+ if(watching){stop();return}
+ let b;try{b=JSON.parse(localStorage.getItem(storageKey)||'null')}catch{}
+ if(!valid(b)||!current||b.network!==current.network||b.address!==current.address.toLowerCase()||b.rules!==current.rules){$('diff').textContent='Save a matching baseline first.';return}
+ watching=true;$('monitor').textContent='Stop monitoring';timer=setInterval(()=>{if(!document.hidden&&!$('go').disabled)$('scan').requestSubmit()},300000);
+};
+count(location.pathname==='/sample-report/369'?'sample':'visit');
 if(location.pathname==='/sample-report/369'){
   $('address').value=sample.address;
   render(sample,true);
 }
-$('scan').addEventListener('input',()=>{$('out').hidden=true;$('notice').textContent=''});
+$('scan').addEventListener('input',()=>{stop();current=null;$('watch').hidden=true;$('out').hidden=true;$('notice').textContent=''});
 $('scan').addEventListener('submit',async event=>{
   event.preventDefault();
   if($('go').disabled)return;
@@ -52,14 +124,16 @@ $('scan').addEventListener('submit',async event=>{
   if(!/^0x[0-9a-fA-F]{40}$/.test(address)){
     $('notice').textContent='Use 0x followed by 40 hexadecimal characters.';$('address').focus();return;
   }
+  if(!watching)count('start');
+  current=null;
   const controls=Array.from(event.currentTarget.elements);
   controls.forEach(c=>c.disabled=true);$('notice').textContent='Checking network, code and block…';
   try{
     const response=await fetch('/safety/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address,network}),signal:AbortSignal.timeout(23000)});
     const result=await response.json();
-    if(!response.ok){$('notice').textContent=result.error||'Scan failed. Retry.';return}
+    if(!response.ok){stop();$('watch').hidden=false;$('diff').textContent='Scan unavailable. You can delete your saved baseline.';count('error');$('notice').textContent=result.error||'Scan failed. Retry.';return}
     if(result.network!==network||result.address!==address)throw Error();
-    $('notice').textContent='';render(result);
-  }catch{$('notice').textContent='No verified result. Check your connection and retry.'}
+    $('notice').textContent='';render(result);if(!watching){count(result.checks.some(c=>c.status==='unknown')?'partial':'ok');if(++scans===2)count('second')}
+  }catch{stop();$('watch').hidden=false;$('diff').textContent='Scan unavailable. You can delete your saved baseline.';count('error');$('notice').textContent='No verified result. Check your connection and retry.'}
   finally{controls.forEach(c=>c.disabled=false)}
 });
