@@ -56,7 +56,7 @@ test('signed claims are atomic, private and retained, no free monitor',async t=>
 test('30 day pass, recovery, capacity and revocation',async t=>{
  const {db,env,req,add}=fixture();t.after(()=>db.close());
  await add(scan);await add(next);
- const issue=()=>createInvoice(req('issue',{scanId:scan,expectedCents:1499,asset:'USDG',plan:'month'}),env);
+ const issue=()=>createInvoice(req('issue',{scanId:scan,expectedCents:1970,asset:'USDG',plan:'month'}),env);
  const r=await issue();assert.equal(r.status,201);
  const {invoiceId,accessToken}=await r.json() as any;
  assert.equal((await issue()).status,409);
@@ -80,7 +80,7 @@ test('30 day pass, recovery, capacity and revocation',async t=>{
  assert.deepEqual(await monitorGrants(env,req('account')),[]);
 });
 test('all price breakpoints use integer quantities',()=>{
- for(const [balance,price] of [[759999,499],[760000,299],[2500000,249],[7600000,199]]){
+ for(const [balance,price] of [[759999,470],[760000,340],[2500000,270],[7600000,220]]){
    assert.equal(tierOf(BigInt(balance)*10n**18n).discountedReportUsdCents,price);
  }
 });
@@ -89,7 +89,7 @@ test('cap is 100 including first, no implicit fallback, timestamps frozen on rec
  const {db,env,req,add}=fixture();t.after(()=>db.close());
  const ids=Array.from({length:101},()=> 'scan_'+crypto.randomUUID());
  for(const id of ids)await add(id);
- const issue=()=>createInvoice(req('issue',{scanId:ids[0],expectedCents:1499,asset:'USDG',plan:'month'}),env);
+ const issue=()=>createInvoice(req('issue',{scanId:ids[0],expectedCents:1970,asset:'USDG',plan:'month'}),env);
  const issued=await Promise.all([issue(),issue()]);
  assert.equal(issued.filter(x=>x.status===201).length,1);
  assert.equal(db.prepare('SELECT count(*) AS n FROM invoices').get()?.n,1);
@@ -126,7 +126,7 @@ test('account pages retain older invoices and scans even with identical timestam
  for(let n=0;n<=100;n++){
    const id='scan_'+crypto.randomUUID();
    await add(id);
-   const bill=await createInvoice(req('issue',{scanId:id,expectedCents:1499,asset:'USDG',plan:'month'}),env);
+   const bill=await createInvoice(req('issue',{scanId:id,expectedCents:1970,asset:'USDG',plan:'month'}),env);
    assert.equal(bill.status,201);
    db.exec("UPDATE invoices SET status='expired', created_at='2026-01-01' WHERE status='created'");
    if(n===99)assert.equal((await page(0)).hasMore,false);

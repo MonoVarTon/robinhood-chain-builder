@@ -78,7 +78,7 @@ describe('369 holder entitlement verification', { concurrency: false }, () => {
     assert.equal(result.balance, '1160000');
     assert.equal(result.benefits.freeScanEligible, true);
     assert.equal(result.benefits.discountEligible, true);
-    assert.equal(result.benefits.discountedReportUsdCents, 299);
+    assert.equal(result.benefits.discountedReportUsdCents, 340);
     assert.equal(result.benefits.stackingAllowed, false);
     assert.equal(db.proofs.length, 1);
     assert.ok(Date.parse(result.proofExpiresAt) > Date.now());

@@ -53,7 +53,7 @@ class FakeD1 {
   }
 }
 
-const envFor = (db: FakeD1): any => ({ PAYMENTS: db, PAYMENT_RECEIVER: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', PAYMENT_CONFIRMATIONS: '2', LAUNCH_GATE_PRICE_USD_CENTS: '499' });
+const envFor = (db: FakeD1): any => ({ PAYMENTS: db, PAYMENT_RECEIVER: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', PAYMENT_CONFIRMATIONS: '2', LAUNCH_GATE_PRICE_USD_CENTS: '470' });
 const scanId = 'scan_12345678-1234-1234-1234-123456789012';
 const txHash = `0x${'a'.repeat(64)}`;
 const otherTxHash = `0x${'b'.repeat(64)}`;
@@ -130,35 +130,35 @@ describe('payment adversarial invariants', () => {
     // SHA-256 is deterministic; use the same key hash produced by the API through a first request.
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
     holderRpc(0n);
-    const first = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:499 }) }), envFor(db));
+    const first = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:470 }) }), envFor(db));
     assert.equal(first.status, 201);
-    const sameReplay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:499 }) }), envFor(db));
+    const sameReplay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:470 }) }), envFor(db));
     assert.equal(sameReplay.status, 200);
     const replayJson = await sameReplay.json() as any;
     assert.equal(replayJson.idempotentReplay, true);
     assert.equal(replayJson.network, 'mainnet');
     assert.equal(replayJson.chainId, 4663);
-    assert.ok(BigInt(replayJson.amountUnits) > 4990000n && BigInt(replayJson.amountUnits) <= 4999999n, 'USDG amount = $4.99 plus <1 cent unique dust');
+    assert.ok(BigInt(replayJson.amountUnits) > 4700000n && BigInt(replayJson.amountUnits) <= 4709999n, 'USDG amount = $4.70 plus <1 cent unique dust');
     assert.equal(replayJson.tokenDecimals, 6);
-    const replay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'ETH',plan:'single',expectedCents:499 }) }), envFor(db));
+    const replay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'ETH',plan:'single',expectedCents:470 }) }), envFor(db));
     assert.equal(replay.status, 409);
   });
 
-  it('creates an exact $2.99 USDG invoice at the discount threshold after server-side balance recheck', async () => {
+  it('creates an exact $3.40 USDG invoice at the discount threshold after server-side balance recheck', async () => {
     const db = new FakeD1();
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
     db.holderProofs.push({ proof_hash: await hashValue('account:https://x:'+holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
     holderRpc(HOLDER_TOKEN.discountThreshold);
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'discount-key-123456', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:299 }) }), envFor(db));
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'discount-key-123456', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:340 }) }), envFor(db));
     assert.equal(response.status, 201);
     const invoice = await response.json() as any;
-    assert.equal(invoice.quotedUsdCents, 299);
-    assert.equal(invoice.basePriceUsdCents, 499);
-    assert.equal(invoice.discountPercent, 40);
-    assert.ok(BigInt(invoice.amountWei) > 2990000n && BigInt(invoice.amountWei) <= 2999999n);
+    assert.equal(invoice.quotedUsdCents, 340);
+    assert.equal(invoice.basePriceUsdCents, 470);
+    assert.equal(invoice.discountPercent, 27.66);
+    assert.ok(BigInt(invoice.amountWei) > 3400000n && BigInt(invoice.amountWei) <= 3409999n);
     assert.equal(invoice.benefit, 'holder_discount');
     assert.equal(invoice.holderWallet, ownerWallet);
-    assert.equal(db.invoices[0].quoted_usd_cents, 299);
+    assert.equal(db.invoices[0].quoted_usd_cents, 340);
     assert.equal(db.invoices[0].benefit_wallet, ownerWallet);
   });
 
@@ -167,7 +167,7 @@ describe('payment adversarial invariants', () => {
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
     db.holderProofs.push({ proof_hash: await hashValue('account:https://x:'+holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
     holderRpc(759_999n * 10n ** 18n);
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'discount-key-654321', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:299 }) }), envFor(db));
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'discount-key-654321', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:340 }) }), envFor(db));
     assert.equal(response.status, 409);
     assert.equal(db.invoices.length, 0);
   });
@@ -177,7 +177,7 @@ describe('payment adversarial invariants', () => {
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
     db.holderProofs.push({ proof_hash: await hashValue('account:https://x:'+holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
     holderRpc(3_400_000n * 10n ** 18n, 0n);
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'flash-hold-key-12345', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:299 }) }), envFor(db));
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'flash-hold-key-12345', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:340 }) }), envFor(db));
     assert.equal(response.status, 409);
     assert.equal(db.invoices.length, 0);
   });
@@ -248,7 +248,7 @@ describe('payment adversarial invariants', () => {
     holderRpc(0n); db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
     const amounts = new Set<string>();
     for (let n = 0; n < 6; n += 1) {
-      const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': `unique-amount-key-${n}-abcdefgh`, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:499 }) }), envFor(db));
+      const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': `unique-amount-key-${n}-abcdefgh`, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:470 }) }), envFor(db));
       assert.equal(response.status, 201); amounts.add((await response.json() as any).amountUnits);
     }
     assert.ok(amounts.size >= 4, 'amounts should differ across invoices');

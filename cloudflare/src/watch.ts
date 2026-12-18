@@ -39,8 +39,8 @@ export async function watchApi(request:Request,env:PaymentEnv):Promise<Response>
         WHERE c.wallet=? AND c.scan_id=? AND ${active}
         AND ((i.scan_id=c.scan_id AND i.report_hash=r.report_hash) OR (i.product='pro-month' AND i.invoice_id=c.grant_ref))
         AND julianday(?)>julianday('now')
-        AND julianday(?)=julianday(t.started_at,CASE WHEN i.product='pro-month' THEN '+30 days' WHEN i.quoted_usd_cents=499 THEN '+1 day' ELSE '+7 days' END)
-        AND ?=CASE WHEN i.product='pro-month' OR i.quoted_usd_cents=199 THEN 10 WHEN i.quoted_usd_cents=249 THEN 5 ELSE 1 END
+        AND julianday(?)=julianday(t.started_at,CASE WHEN i.product='pro-month' THEN '+30 days' WHEN i.quoted_usd_cents IN (499,470) THEN '+1 day' ELSE '+7 days' END)
+        AND ?=CASE WHEN i.product='pro-month' OR i.quoted_usd_cents IN (199,220) THEN 10 WHEN i.quoted_usd_cents IN (249,270) THEN 5 ELSE 1 END
         AND (SELECT COUNT(*) FROM commercial_watch w WHERE w.invoice_id=i.invoice_id)<?
         ORDER BY t.started_at DESC LIMIT 1`).bind(crypto.randomUUID(),network,contract.toLowerCase(),grant.monitorUntil,wallet,scanId,grant.monitorUntil,grant.monitorUntil,grant.monitorSlots,grant.monitorSlots).run();
       if(!added.meta?.changes)return fail('Already monitored or no free slots.',409);

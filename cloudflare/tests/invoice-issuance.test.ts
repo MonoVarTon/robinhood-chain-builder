@@ -59,7 +59,7 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
   t.mock.method(crypto, 'getRandomValues', (arr: Uint32Array) => arr.fill(random.value));
   const env: PaymentEnv = {
     PAYMENT_RECEIVER: recipient, ROBINHOOD_MAINNET_RPC: 'https://rpc.invalid',
-    LAUNCH_GATE_PRICE_USD_CENTS: '499',
+    LAUNCH_GATE_PRICE_USD_CENTS: '470',
     PAYMENTS: { prepare(query) {
       const statement = db.prepare(query);
       let args: SQLInputValue[] = [];
@@ -72,7 +72,7 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
   };
   const issue = (asset: string, discount = false, id = key, scan = scanId) => {settings.discount=discount;return createInvoice(new Request('https://local.invalid/api/invoices', {
       method: 'POST', headers: { authorization:'Bearer '+proof, 'Idempotency-Key': id, 'content-type': 'application/json' },
-      body: JSON.stringify({ scanId: scan, asset, plan:'single',expectedCents:discount?299:499 }),
+      body: JSON.stringify({ scanId: scan, asset, plan:'single',expectedCents:discount?340:470 }),
     }), env);};
   const rows = () => db.prepare('SELECT * FROM invoices').all();
   return { secondScan,hooks, issue, env, rows, blocks, settings, db, random };
@@ -84,12 +84,12 @@ for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
     const response = await issue(asset,discounted);
     assert.equal(response.status,201);
     const bill = await response.json() as Record<string,any>;
-    const cents = discounted ? 299 : 499;
-    const base = asset === 'ETH' ? (discounted ? 996666666666667n : 1663333333333334n)
-      : (discounted ? 2990000n : 4990000n);
+    const cents = discounted ? 340 : 470;
+    const base = asset === 'ETH' ? (discounted ? 1133333333333334n : 1566666666666667n)
+      : (discounted ? 3400000n : 4700000n);
     assert.equal(bill.quotedUsdCents,cents);
-    assert.equal(bill.basePriceUsdCents,499);
-    assert.equal(bill.discountPercent,discounted ? 40 : 0);
+    assert.equal(bill.basePriceUsdCents,470);
+    assert.equal(bill.discountPercent,discounted ? 27.66 : 0);
     assert.equal(bill.amountUnits,(base+1n).toString());
     assert.equal(bill.amountWei,bill.amountUnits);
     assert.equal(bill.asset,asset);
@@ -116,7 +116,7 @@ for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
     for (const field of ['invoiceId','amountUnits','asset','recipient','expiresAt','createdAt','quotedUsdCents']) {
       assert.equal(again[field],bill[field]);
     }
-    assert.equal(again.basePriceUsdCents,499);
+    assert.equal(again.basePriceUsdCents,470);
     assert.ok(!('accessToken' in again));
     assert.equal(settings.calls,asset==='ETH' ? 1 : 0);
     assert.equal((await issue(asset==='ETH' ? 'USDG' : 'ETH',discounted)).status,409);
@@ -167,7 +167,7 @@ test('one active amount per asset and a bounded retry when suffixes collide', as
   assert.equal((await issue('USDG',false,key+'b',secondScan)).status,503);
   random.value=9998;
   assert.equal((await issue('USDG',false,key+'b',secondScan)).status,201);
-  assert.deepEqual(rows().map(x=>x.amount_wei).sort(),['4990001','4999999']);
+  assert.deepEqual(rows().map(x=>x.amount_wei).sort(),['4700001','4709999']);
   const [row]=rows();
   assert.equal(Date.parse(String(row.expires_at))-Date.parse(String(row.created_at)),60000);
 });
@@ -197,7 +197,7 @@ test('rounds the provider decimal once, rounds wei up, and keeps the top ETH suf
   const bill=await (await issue('ETH')).json() as Record<string,any>;
   assert.equal(bill.quotePriceUsd,3000.123457);
   const wei=BigInt(bill.amountWei)-99999n;
-  const numerator=499n * 10n**22n;
+  const numerator=470n * 10n**22n;
   assert.ok((wei-1n)*3000123457n < numerator && wei*3000123457n >= numerator);
   assert.equal(Date.parse(bill.expiresAt)-Date.parse(bill.createdAt),900000);
 });
@@ -226,7 +226,7 @@ test('an expired key replays the original deadline and never reissues access', a
 
 test('invoice requires proof, binding and exact expected price',async t=>{
   const {env,db,issue}=fixture(t);
-  assert.equal((await createInvoice(new Request('https://local.invalid/api/invoices',{method:'POST',headers:{'idempotency-key':key},body:JSON.stringify({scanId,asset:'ETH',plan:'single',expectedCents:499})}),env)).status,403);
+  assert.equal((await createInvoice(new Request('https://local.invalid/api/invoices',{method:'POST',headers:{'idempotency-key':key},body:JSON.stringify({scanId,asset:'ETH',plan:'single',expectedCents:470})}),env)).status,403);
   db.exec("UPDATE commercial_scans SET wallet='other'");
   assert.equal((await issue('ETH')).status,404);
 });

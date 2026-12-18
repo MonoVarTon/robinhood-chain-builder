@@ -31,8 +31,8 @@ async function month(db:D1Database,wallet:string){
 type Entry={scanId:string;network:'mainnet'|'testnet';contract:string;createdAt:string;grantRef:string|null;product:string|null;price:number;started:string|null};
 function describe({scanId,contract,network,createdAt,grantRef,product,price,started}:Entry){
   const access=started?(product==='pro-month'?'month':'single'):grantRef==='trial'?'trial':null;
-  const days=access==='month'?30:price===499?1:7;
-  const monitorSlots=!started?0:access==='month'||price===199?10:price===249?5:1;
+  const days=access==='month'?30:(price===470||price===499)?1:7;
+  const monitorSlots=!started?0:access==='month'||(price===220||price===199)?10:(price===270||price===249)?5:1;
   return {scanId,contract,network,createdAt,access,monitorSlots,
     monitorUntil:started?new Date(Date.parse(started)+days*day).toISOString():null};
 }

@@ -24,10 +24,11 @@ def intercept(route):
         return route.fulfill(body=content,content_type=kind+"; charset=utf-8")
     def reply(**fields):return route.fulfill(json=fields)
     body=req.post_data_json if req.post_data else {}
+    if path=="/api/wallet-connect-config":return reply(projectId="demo")
     if path=="/safety/check":return reply(network="mainnet",address=contract,block="50",hash=hash_,kind="runtime",chainId=4663,checks=[],rules=4,explorer=origin)
     if path=="/api/status":return reply(payments="enabled-with-manual-refund-review")
     if path=="/api/holder/challenge":return reply(wallet=wallet,message="Origin: "+origin+"\nWallet: "+wallet+"\nNonce: fixture",challengeId="id",chainId=4663)
-    if path=="/api/holder/verify":return reply(wallet=wallet,verified=True,proofToken="f"*64,proofExpiresAt="2099-01-01",balance="760000",benefits=dict(tier="holder",discountedReportUsdCents=299))
+    if path=="/api/holder/verify":return reply(wallet=wallet,verified=True,proofToken="f"*64,proofExpiresAt="2099-01-01",balance="760000",benefits=dict(tier="holder",discountedReportUsdCents=340))
     if path=="/api/commerce/account":return reply(wallet=wallet,trialAvailable=not state["trial"],reports=[],invoices=[])
     if path=="/api/commerce/watch":return reply(watches=[])
     if path=="/api/scan":
@@ -39,9 +40,9 @@ def intercept(route):
         state["trial"]=True
         return reply(scanId=body["scanId"],report={},markdown="Private report "+body["scanId"])
     if path=="/api/invoices":
-        assert body["expectedCents"]==299
-        return reply(invoiceId="fixture",asset="USDG",tokenContract=usdg,chainId=4663,recipient=merchant,accessToken="test",quotedUsdCents=299,amountWei="2990001",expiresAt="2099-01-01",product="pro-single",scanId=body["scanId"])
-    if path=="/api/invoices/fixture":return reply(status="created",recipient=merchant,amount_wei="2990001")
+        assert body["expectedCents"]==340
+        return reply(invoiceId="fixture",asset="USDG",tokenContract=usdg,chainId=4663,recipient=merchant,accessToken="test",quotedUsdCents=340,amountWei="3400001",expiresAt="2099-01-01",product="pro-single",scanId=body["scanId"])
+    if path=="/api/invoices/fixture":return reply(status="created",recipient=merchant,amount_wei="3400001")
     if path=="/api/payments/verify":
         assert body["txHash"]==receipt
         state["paid"]=True
@@ -60,21 +61,40 @@ with sync_playwright() as pw:
         if(method==='personal_sign')return 'signature';
         return ['0x'+'a'.repeat(40)]}}""")
         p.goto(origin+"/safety/")
+        p.evaluate('''() => {window.RobinhoodWalletConnect={createProvider:async()=>({on(k,f){this.listener=f},async connect(){await this.listener('wc:fixture');return new Promise(()=>{})}}),toDataURL:async()=> 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='}}''')
+        p.click('#connect')
+        expect(p.locator('#pair')).to_be_visible()
+        expect(p.locator('#qr')).to_be_visible()
+        assert p.evaluate('scrollY===0 && sent.length===0')
+        p.keyboard.press('Escape')
+        expect(p.locator('#pair')).to_be_hidden()
+        p.wait_for_function("!document.getElementById('qr').hasAttribute('src')")
+        p.clock.install()
+        p.click('#connect')
+        expect(p.locator('#qr')).to_be_visible()
+        p.clock.fast_forward(121000)
+        expect(p.locator('#retry')).to_be_visible()
+        assert p.locator('#qr').get_attribute('src') is None
+        p.click('#pairclose')
         p.fill("#address",contract)
         p.click("#go")
         p.click("#injected")
-        expect(p.locator("#benefits")).to_contain_text("$2.99")
+        expect(p.locator("#benefits")).to_contain_text("$3.40")
+        p.click('#connect')
+        expect(p.locator('#profile')).to_be_visible()
+        expect(p.locator('#qr')).to_be_hidden()
+        p.click('#pairclose')
         p.click("#prepare")
         p.get_by_text("Use my free PRO report").click()
         expect(p.locator("#content")).to_contain_text("Private report 1")
         p.click("#prepare")
         p.get_by_text("Quote single",exact=False).click()
-        expect(p.locator("#order")).to_contain_text("2.990001")
+        expect(p.locator("#order")).to_contain_text("3.400001")
         assert p.evaluate("sent.length===0 && document.documentElement.scrollWidth<=innerWidth")
         p.get_by_text("Confirm transfer in wallet").click()
         expect(p.locator("#content")).to_contain_text("Private report 2")
         tx=p.evaluate("sent")
-        assert len(tx)==1 and tx[0]["to"]==usdg and tx[0]["data"]=="0xa9059cbb"+merchant[2:].zfill(64)+format(2990001,'064x')
+        assert len(tx)==1 and tx[0]["to"]==usdg and tx[0]["data"]=="0xa9059cbb"+merchant[2:].zfill(64)+format(3400001,'064x')
         p.click("#logout")
         assert not p.inner_text("#content")
         p.close()

@@ -23,7 +23,7 @@ async function login(){
 }
 async function main(){
   const status=await call('/api/status');
-  check(status.fullReportPriceUsdCents===499,'Price mismatch');
+  check(status.fullReportPriceUsdCents===470,'Price mismatch');
   const user=await login();
   console.log('Sandbox status and wallet login passed');
   const snap=await call('/safety/check',{address,network});
@@ -40,8 +40,8 @@ async function main(){
   check(scanId!==first,'Expected independent scan');
   await call('/api/commerce/unlock',{scanId},user,402);
   console.log('Pinned scan, trial and paywall passed');
-  const bill=await call('/api/invoices',{scanId,asset:'USDG',plan:'single',expectedCents:499},user,201);
-  check(bill.accessToken&&bill.quotedUsdCents===499&&bill.asset==='USDG'&&bill.scanId===scanId,'Invoice mismatch');
+  const bill=await call('/api/invoices',{scanId,asset:'USDG',plan:'single',expectedCents:470},user,201);
+  check(bill.accessToken&&bill.quotedUsdCents===470&&bill.asset==='USDG'&&bill.scanId===scanId,'Invoice mismatch');
   const query='/api/invoices/'+bill.invoiceId;
   const account=await call('/api/commerce/account',undefined,user);
   check(!account.trialAvailable&&account.invoices.some(x=>x.invoiceId===bill.invoiceId),'History mismatch');

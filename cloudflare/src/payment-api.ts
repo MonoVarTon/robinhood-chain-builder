@@ -83,7 +83,7 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
     if (!existing) return undefined;
     if (existing.scan_id !== scanId || existing.asset !== asset || existing.benefit_wallet!==wallet || existing.product!==PRODUCT || existing.quoted_usd_cents!==body!.expectedCents) return json({ error: 'Idempotency-Key is already bound to a different invoice payload.' }, 409);
     const replayAssetConfig = ASSETS[existing.asset as PaymentAsset] ?? ASSETS.ETH;
-    const baseCents=monthly?1499:499;
+    const baseCents=monthly?Number(existing.quoted_usd_cents):[499,299,249,199].includes(Number(existing.quoted_usd_cents))?499:470;
     return json({
       invoiceId: existing.invoice_id,
       scanId: existing.scan_id,
@@ -99,7 +99,7 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
       quotedUsdCents: Number(existing.quoted_usd_cents),
       basePriceUsdCents: baseCents,
       benefit: existing.benefit_type ?? 'none',
-      discountPercent: ({299:40,249:50,199:60} as Record<number,number>)[Number(existing.quoted_usd_cents)]??0,
+      discountPercent: ({340:27.66,270:42.55,220:53.19,299:40,249:50,199:60} as Record<number,number>)[Number(existing.quoted_usd_cents)]??0,
       holderWallet: existing.benefit_wallet ?? undefined,
       createdAt: existing.created_at,
       expiresAt: existing.expires_at,
@@ -114,7 +114,7 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
   if (!HEX_ADDRESS.test(recipient) || /^0x0{40}$/.test(recipient)) {
     return json({ error: 'Invoice recipient is not configured correctly.' }, 503);
   }
-  if((env.LAUNCH_GATE_PRICE_USD_CENTS??'499')!=='499')return json({error:'Commercial price configuration mismatch.'},503);
+  if((env.LAUNCH_GATE_PRICE_USD_CENTS??'470')!=='470')return json({error:'Commercial price configuration mismatch.'},503);
   const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash FROM reports WHERE scan_id = ? AND EXISTS (SELECT 1 FROM commercial_scans c WHERE c.scan_id=reports.scan_id AND c.wallet=?)').bind(scanId,wallet).first<any>();
   if(!report)return json({error:'Scan unavailable for this account.'},404);
   const blocked=`EXISTS (SELECT 1 FROM commercial_scans c WHERE c.scan_id=? AND c.grant_ref IS NOT NULL)
@@ -130,10 +130,10 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
   let tier;
   try{tier=monthly?null:await verifiedTier(env,wallet)}
   catch{return json({error:'Cannot confirm the current price. Retry later.'},502)}
-  const configuredCents=monthly?1499n:499n;
+  const configuredCents=monthly?1970n:470n;
   const benefit=tier?.discountEligible?'holder_discount':'none';
   const holderWallet=wallet;
-  const quotedCents=BigInt(tier?.discountedReportUsdCents??1499);
+  const quotedCents=BigInt(tier?.discountedReportUsdCents??1970);
   if(Number(quotedCents)!==body.expectedCents)return json({error:'Price changed. Sign in again and review the current amount.'},409);
   if(monthly&&await env.PAYMENTS!.prepare(`SELECT 1 FROM invoices i LEFT JOIN commercial_terms t USING(invoice_id)
     WHERE i.benefit_wallet=? AND i.product='pro-month' AND ((i.status='confirmed' AND julianday(t.started_at,'+30 days')>julianday('now'))

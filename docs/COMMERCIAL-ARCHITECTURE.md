@@ -1,3 +1,5 @@
+> For current terms see [pricing and monitoring](../cloudflare/safety/PRICING.md). Earlier price examples below are historical.
+
 # 369 Scan commercial architecture
 
 Design and acceptance contract for the commercial rollout. The route inventory describes repository revision `aa71323`. A completed design, an HTTP success, and a working paid entitlement are three different milestones. Record rollout evidence separately for each release. This document grants no access to wallets, production data or social accounts.

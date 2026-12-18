@@ -92,7 +92,7 @@ async function read369Balance(wallet: string, env: Env): Promise<{ raw: string; 
   return readHolderBalance(wallet, env);
 }
 function digestCode(code: string): Promise<string> { const bytes = new Uint8Array((code.slice(2).match(/../g) ?? []).map((part) => Number.parseInt(part, 16))); return crypto.subtle.digest('SHA-256', bytes).then((digest) => `0x${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`); }
-function configuredPriceCents(env: Env): number { const value = Number(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '499'); return Number.isInteger(value) && value > 0 ? value : 499; }
+function configuredPriceCents(env: Env): number { const value = Number(env.LAUNCH_GATE_PRICE_USD_CENTS ?? '470'); return Number.isInteger(value) && value > 0 ? value : 470; }
 function freeReport(report: Awaited<ReturnType<typeof inspect>>, scanId: string, priceUsdCents: number) {
   const freeEvidenceIds = new Set(['contract.bytecode', 'contract.bytecode-hash', 'storage.implementation', 'storage.admin', 'storage.beacon']);
   return {
@@ -150,7 +150,7 @@ async function inspect(address: string, network: Network, env: Env, block:bigint
   };
 }
 function sales(env:Env){
-  return env.SALES_ENABLED==='true'&&env.SUPPORT_MODE==='cloudflare-d1'&&!!env.PAYMENTS&&'WATCH_CLOCK' in env&&env.LAUNCH_GATE_PRICE_USD_CENTS==='499'&&env.PAYMENT_RECEIVER?.toLowerCase()==='0x2a238308633acecdd8e4a8a8a64b802247c45321';
+  return env.SALES_ENABLED==='true'&&env.SUPPORT_MODE==='cloudflare-d1'&&!!env.PAYMENTS&&'WATCH_CLOCK' in env&&env.LAUNCH_GATE_PRICE_USD_CENTS==='470'&&env.PAYMENT_RECEIVER?.toLowerCase()==='0x2a238308633acecdd8e4a8a8a64b802247c45321';
 }
 async function status(env: Env) {
   return { service: 'public-beta', scanner: 'active', payments: await ready(env) ? 'enabled-with-manual-refund-review' : 'paused', productScanLimit: null, fullReportPriceUsdCents: configuredPriceCents(env), platformAndPublicRpcQuotasApply: true };

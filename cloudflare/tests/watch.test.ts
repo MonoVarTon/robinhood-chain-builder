@@ -36,7 +36,7 @@ function fixture(price=499){
   return {env,db,api,add,list};
 }
 
-for(const [price,slots] of [[499,1],[299,1],[249,5],[199,10]])test('monitor limit '+price,async()=>{
+for(const [price,slots] of [[499,1],[299,1],[249,5],[199,10],[470,1],[340,1],[270,5],[220,10]])test('monitor limit '+price,async()=>{
   const {api,add,list,db}=fixture(price);
   assert.equal((await api('GET','x')).status,401);
   assert.equal((await add(1,'b')).status,403);

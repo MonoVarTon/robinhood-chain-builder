@@ -156,7 +156,7 @@ export async function verifyHolderSignature(request: Request, env: HolderEnv): P
       discountThreshold: '760000',
       ...(tier ?? tierOf(0n)),
       historyAvailable: tier !== null,
-      fullReportUsdCents: 499,
+      fullReportUsdCents: 470,
       freeScanNote: 'One PRO trial per verified wallet, subject to previous use.',
       stackingAllowed: false,
     },
@@ -167,10 +167,10 @@ export async function verifyHolderSignature(request: Request, env: HolderEnv): P
 export function tierOf(balance: bigint) {
   const whole=balance/(10n**18n);
   const [tier,discountedReportUsdCents,discountPercent,monitorDays,monitorSlots] =
-    whole>=7600000n ? ['sentinel',199,60,7,10] as const :
-    whole>=2500000n ? ['guardian',249,50,7,5] as const :
-    whole>=760000n ? ['holder',299,40,7,1] as const :
-    ['standard',499,0,1,1] as const;
+    whole>=7600000n ? ['sentinel',220,53.19,7,10] as const :
+    whole>=2500000n ? ['guardian',270,42.55,7,5] as const :
+    whole>=760000n ? ['holder',340,27.66,7,1] as const :
+    ['standard',470,0,1,1] as const;
   return {tier,discountedReportUsdCents,discountPercent,monitorDays,monitorSlots,discountEligible:discountPercent>0};
 }
 export async function verifiedTier(env:HolderEnv,wallet:string,current?:bigint) {

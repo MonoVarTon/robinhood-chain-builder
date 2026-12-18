@@ -28,3 +28,13 @@ nav button,.line button{width:auto;margin:0;font-size:14px;padding:10px 14px}
 @media(max-width:800px){header{flex-wrap:wrap;gap:10px}nav{gap:10px;font-size:13px}.plans{grid-template-columns:1fr 1fr}.plans article{padding:14px}.plans h3{font-size:23px}}
 @media(max-width:440px){.plans{grid-template-columns:1fr}#account,#document{padding:14px}.tools button{max-width:100%}}
 @media print{body{background:white}header,footer,main>*:not(#pricing),#pricing>*:not(#document),#document .tools{display:none!important}#document,#pricing{padding:0;border:none}main{width:100%}#document pre{font-size:11pt}}
+
+#pair{position:fixed;inset:0;margin:auto;width:min(426px,94vw);max-height:92dvh;border:1px solid #b7ceca;border-radius:22px;padding:24px;color:#14252d;background:#fafcf8;text-align:center;box-shadow:0 24px 80px #002a324d;overflow:auto;overflow-wrap:anywhere}
+#pair::backdrop{background:#092d36b8;backdrop-filter:blur(4px)}
+#pair h2{font-size:31px;margin:13px 0 6px}#pair p{font-size:14px;line-height:1.4;margin:10px 0 14px}#pair .hint{font-size:12px;color:#38545a}
+#pair button{margin:8px auto}#pair #pairclose{position:absolute;top:5px;right:8px;width:32px;height:32px;font-size:24px;line-height:1;background:transparent;color:#123c40;padding:0}
+#pair #browser{color:#075761;border-color:#075761;background:white}#pair small{display:block;margin:6px 20px}
+#qrbox{display:grid;place-items:center;background:white;border:1px solid #ced9d7;padding:10px;margin:auto;width:min(100%,272px);min-height:135px;border-radius:16px}#qr{display:block;width:100%;height:auto}
+.tiers{border-collapse:collapse;width:100%;text-align:left;font-size:clamp(13px,2vw,17px);margin-top:14px}
+.tiers td,.tiers th{border-bottom:1px solid #b7ceca;padding:10px 4px}.tiers th{color:#005b64}
+body:has(#pair[open]){overflow:hidden}

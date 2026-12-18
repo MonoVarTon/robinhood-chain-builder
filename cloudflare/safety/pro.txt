@@ -35,21 +35,57 @@ async function call(path,body,token=session?.proofToken,method=body?'POST':'GET'
  return data;
 }
 function row(id,label){const d=node('div','');d.className='line';d.append(node('span',label));$(id).append(d);return d}
-async function walletConnect(){
+const dialog=$('pair');
+let generation=0,linked=null,expiryTimer;
+function clearPair(){
+ generation++;linked=null;clearTimeout(expiryTimer);
+ $('qr').hidden=true;$('qr').removeAttribute('src');
+}
+dialog.addEventListener('close',clearPair);
+$('pairclose').onclick=()=>dialog.close();
+$('profile').onclick=()=>{dialog.close();show('account')};
+function pairError(){
+ clearPair();$('qrbox').hidden=true;$('retry').hidden=false;$('continue').hidden=true;
+ $('pairmsg').textContent='Pairing unavailable or expired. Retry or use your browser wallet.';
+}
+async function pair(){
+ if(busy)return;
+ clearPair();const version=generation;
+ const signed=session&&Date.parse(session.proofExpiresAt)>Date.now();
+ $('pairtitle').textContent=signed?'Your wallet':'Connect wallet';
+ $('pairmsg').textContent=signed?session.wallet+' · '+price(session.benefits.discountedReportUsdCents)+' per report':'';
+ $('waiting').hidden=false;$('retry').hidden=$('continue').hidden=true;
+ $('qrbox').hidden=$('pairhelp').hidden=$('browser').hidden=!!signed;
+ $('profile').hidden=!signed;
+ if(!dialog.open)dialog.showModal();
+ if(signed)return;
+ if(session)logout();
+ const valid=()=>dialog.open&&generation===version;
+ expiryTimer=setTimeout(()=>{if(valid())pairError()},120000);
+ try{
  if(!window.RobinhoodWalletConnect)await new Promise((ok,bad)=>{
    const el=document.createElement('script');el.src='/wallet-connect.bundle.js';el.onload=ok;el.onerror=()=>bad(Error('WalletConnect unavailable. Try your wallet browser.'));document.head.append(el)
  });
  const {projectId}=await call('/api/wallet-connect-config');
  const wc=await window.RobinhoodWalletConnect.createProvider({projectId,metadata:{name:'369 Scan',description:'Robinhood Chain reports',url:location.origin,icons:[location.origin+'/assets/369-favicon.svg']},chains:[4663],methods:['personal_sign','eth_sendTransaction'],events:['accountsChanged','chainChanged'],showQrModal:false,rpcMap:{4663:'https://rpc.mainnet.chain.robinhood.com'}});
- const version=epoch;
- wc.on('display_uri',async uri=>{const qr=await window.RobinhoodWalletConnect.toDataURL(uri);if(version===epoch){$('qr').src=qr;$('qr').hidden=false}});
+ if(!valid())return;
+ wc.on('display_uri',async uri=>{
+   try{
+    if(!valid()||linked||!uri.startsWith('wc:'))return;
+    const qr=await window.RobinhoodWalletConnect.toDataURL(uri);
+    if(valid()&&!linked){$('qr').src=qr;$('qr').hidden=false;$('waiting').hidden=true}
+   }catch{if(valid())pairError()}
+ });
  if(!wc.session)await wc.connect();
- return wc;
+ if(!valid()||!wc.session)return;
+ clearTimeout(expiryTimer);linked=wc;$('qr').removeAttribute('src');$('qrbox').hidden=true;
+ $('pairmsg').textContent='Wallet paired. Review the message in your wallet to sign in.';$('continue').hidden=false;
+ }catch{if(valid())pairError()}
 }
-async function login(wc=false){
- logout();show('account');msg('Choose an account, then review the sign-in message.');
+async function login(selected){
+ logout();msg('Choose an account, then review the sign-in message.');
  const v=epoch;
- const p=wc?await walletConnect():window.ethereum;
+ const p=selected||window.ethereum;
  ensure(p?.request,'No injected wallet detected. Use WalletConnect or open this page inside your wallet.');
  const [id]=await p.request({method:'eth_requestAccounts'});
  $('qr').hidden=true;ensure(addressRe.test(id),'Select a wallet.');count('wallet');
@@ -65,6 +101,7 @@ async function login(wc=false){
  p.on?.('accountsChanged',changed);p.on?.('disconnect',changed);
  $('identity').textContent=wallet;$('connect').textContent=wallet.slice(0,6)+'…'+wallet.slice(-4);
  $('logout').hidden=$('reload').hidden=false;
+ setTimeout(()=>{if(v===epoch){logout();msg('Session expired. Sign in again to view your saved reports.')}},Math.min(300000,Math.max(0,Date.parse(proof.proofExpiresAt)-Date.now())));
  await refresh();
 }
 function showReport(r){
@@ -138,7 +175,7 @@ function offer(r){
   box.append(node('p','Payment on Robinhood Chain mainnet. The exact amount includes a unique adjustment under 0.01 USDG or 100,000 wei. Network gas is extra. Review before sending.'));
   const single=session.benefits.discountedReportUsdCents;
   button(box,'Quote single · '+price(single),()=>invoice(r,asset.value,'single',single));
-  if(!account.subscriptionUntil)button(box,'Quote 30 days · $14.99',()=>invoice(r,asset.value,'month',1499));
+  if(!account.subscriptionUntil)button(box,'Quote 30 days · $19.70',()=>invoice(r,asset.value,'month',1970));
  }else box.append(node('p','Sales are paused. No payment requested.'));
  msg('Review this saved snapshot.');show('order');
 }
@@ -199,8 +236,10 @@ action($('legacy'),async()=>{
  if(state.status==='confirmed')return legacyReport(i);
  verifyBox(i,record.txHash||state.tx_hash,true);msg('Original receipt found.');
 });
-$('connect').onclick=()=>show('account');
-action($('injected'),()=>login());action($('wc'),()=>login(true));
+$('connect').onclick=$('wc').onclick=$('retry').onclick=pair;
+action($('injected'),()=>login());
+action($('continue'),()=>{const p=linked;dialog.close();ensure(p,'Pair again.');return login(p)});
+action($('browser'),()=>{dialog.close();return login()});
 $('logout').onclick=()=>{const p=provider;logout();provider=null;if(p?.session)p.disconnect?.().catch(()=>{})};
 $('holderLink').onclick=()=>count('pons');action($('reload'),refresh);
 action($('prepare'),async()=>{

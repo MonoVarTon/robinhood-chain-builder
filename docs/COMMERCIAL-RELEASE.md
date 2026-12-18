@@ -1,3 +1,5 @@
+> For current terms see [pricing and monitoring](../cloudflare/safety/PRICING.md). Earlier price examples below are historical.
+
 # 369 Scan · Commercial release · 18 December 2026
 
 [Live scanner](https://scan.369aether.net/safety/) · [Service status](https://scan.369aether.net/api/status) · [Architecture and original plan](COMMERCIAL-ARCHITECTURE.md) · [Trading fee evidence](../cloudflare/safety/PONS-STATUS.md)
