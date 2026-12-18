@@ -28,7 +28,7 @@ describe('public worker boundary', () => {
   it('reports no project scan cap and does not invent remaining account quota', async () => {
     const response = await worker.fetch(new Request('https://example.test/api/status'), env);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { service: 'public-beta', scanner: 'active', payments: 'disabled-until-durable-fulfillment-is-configured', productScanLimit: null, fullReportPriceUsdCents: 2900, platformAndPublicRpcQuotasApply: true });
+    assert.deepEqual(await response.json(), { service: 'public-beta', scanner: 'active', payments: 'paused', productScanLimit: null, fullReportPriceUsdCents: 499, platformAndPublicRpcQuotasApply: true });
   });
   it('fails closed when the WalletConnect Project ID is missing or malformed', async () => {
     const missing = await worker.fetch(new Request('https://example.test/api/wallet-connect-config'), env);

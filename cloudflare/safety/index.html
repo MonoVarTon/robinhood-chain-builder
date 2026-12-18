@@ -3,9 +3,9 @@
 <title>369 Scan · Robinhood Chain address check</title>
 <meta name="description" content="Check an address on Robinhood Chain for runtime code, delegation markers and proxy storage. Free, read-only, no wallet required.">
 <link rel="stylesheet" href="/safety/app.css"><script defer src="/safety/app.js"></script></head>
-<body><header><a href="/safety/" class="brand"><b>369</b> Scan</a><span>Robinhood Chain · Beta</span></header>
+<body><header><a href="/safety/" class="brand"><b>369</b> Scan</a><nav><a href="#pricing">Plans</a> <a href="#account">My reports</a> <button id="connect">Connect wallet</button></nav></header>
 <main><section class="intro"><div><small>ONCHAIN ADDRESS CHECK</small><h1>Check before <br>you <em>interact.</em></h1>
-<p>Who could issue more tokens or pause transfers? Check the evidence before you sign. No wallet or signature needed.</p></div>
+<p>Who could issue more tokens or pause transfers? Check the evidence before you sign. Free checks need no wallet. Sign in for one free PRO report per wallet.</p></div>
 <form id="scan"><label for="network">Network</label><select id="network" required><option value="mainnet">Robinhood Chain · Mainnet</option><option value="testnet">Robinhood Chain · Testnet</option></select>
 <label for="address">Public address</label><input id="address" autocomplete="off" spellcheck="false" placeholder="0x…" required aria-describedby="notice">
 <label><input type="checkbox" id="source"> Compare source records via Sourcify. Shares the public address and up to two targets on each scan, including monitoring.</label>
@@ -13,19 +13,41 @@
 <button id="demo" type="button">Check live ETH / 369 liquidity</button>
 <div id="notice" role="status"></div>
 <a href="/sample-report/369">See the 369 sample report</a></form></section>
-<section id="out" hidden tabindex="-1" aria-labelledby="heading"><small id="tag"></small><h2 id="heading"></h2><p id="summary"></p><div id="cards"></div><div id="liquidity" hidden></div><div id="facts"></div>
+<section id="out" hidden tabindex="-1" aria-labelledby="heading"><small id="tag"></small><h2 id="heading"></h2><p id="summary"></p><div id="cards"></div><div id="liquidity" hidden></div><a href="#account" id="upgrade">Open PRO for this snapshot ↓</a><div id="facts"></div>
 <p id="limits">This snapshot cannot establish ownership, token sellability, liquidity or the safety of a transaction. Custom proxy logic can go undetected.</p>
 <a id="explorer" target="_blank" rel="noopener noreferrer">View address in explorer ↗</a>
 <details><summary>What was unclear?</summary><p>Send only the field name and what you expected. Never send keys, wallet details or private links.</p><a href="mailto:hello@369aether.net?subject=369%20Scan%20feedback">Write feedback</a></details></section>
+<section id="pricing" class="commercial">
+<small>369 SCAN / PRO</small><h2>Go beyond the snapshot.</h2>
+<p>See bytecode patterns, transfer evidence, a limited holder history and detailed findings at the same block. Export the evidence or print to PDF. Automated checks can miss risks.</p>
+<div class="plans"><article><b>First report</b><h3>Free</h3>Once per signed wallet. No payment. Your public checks stay free.</article>
+<article><b>Single report</b><h3>$4.99</h3>One monitored address for 24 hours. Keep access to your report.</article>
+<article><b>369 Holder</b><h3>From $1.99</h3>Seven days of monitoring with a qualifying single purchase.</article>
+<article><b>30-day pass</b><h3>$14.99</h3>100 reports including the first. Ten monitoring slots. No automatic renewal.</article></div>
+<details open><summary>What does holding 369 change?</summary>
+<p>760,000 → $2.99 · 1 watch<br>2,500,000 → $2.49 · 5 watches<br>7,600,000 → $1.99 · 10 watches</p>
+<p>Single reports only. The lower qualifying balance across two checks 6,000 blocks apart determines your tier. No tokens are transferred for a discount. Check the current price and liquidity before deciding. Holding is optional.</p>
+<a id="holderLink" rel="noopener noreferrer" target="_blank" href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Explore our token on Pons ↗</a></details>
+<div id="account"><small>MY ACCOUNT / ROBINHOOD CHAIN</small><h3 id="identity">Connect to check your tier</h3>
+<p>Sign a short-lived message to prove wallet ownership. This costs no gas. Never share keys. A purchase always requires a separate confirmation. <a href="/privacy">Privacy</a></p>
+<div class="tools"><button id="injected">Browser wallet</button><button id="wc">WalletConnect</button><button hidden id="logout">Sign out</button></div>
+<img id="qr" width="240" alt="Scan with your wallet" hidden>
+<p id="benefits"></p><p id="feedback" role="status"></p>
+<div class="tools"><button id="prepare">Prepare PRO report</button><button id="reload" hidden>Refresh account</button></div>
+<div id="order"></div><div id="checkout"></div>
+<section id="library" hidden><h3>Reports &amp; purchases</h3><div id="history"></div><div id="payments"></div><h3>Server monitoring</h3>
+<p>Checks run in the background, normally every five minutes. Refresh your account to see the latest change. Delivery can be delayed. Slot limits apply per purchase. Browser comparison below is always free.</p><div id="watches"></div></section>
+<details id="recovery"><summary>Recover a previous payment</summary><p>Sign in with the paying account to retrieve a new order. For a legacy purchase on this browser, use its saved receipt. If unavailable, contact support. Never pay again to recover a report.</p><button id="legacy">Use saved legacy receipt</button></details></div>
+<div id="document" hidden><div class="tools"><button id="pdf">Print / save PDF</button><button id="json">Download JSON</button><button id="md">Download Markdown</button></div><pre id="content"></pre></div></section>
 <section id="watch" hidden><small>LOCAL MONITOR</small><h3>What changed since your last scan?</h3>
 <p>Save or replace one baseline on this device. With monitoring on, this tab repeats the public check every five minutes while visible. Closing or hiding the tab stops or pauses checks. No email or background service.</p>
 <div class="tools"><button id="save">Save baseline</button><button id="monitor">Start monitoring</button><button id="clear">Delete baseline</button></div>
 <div id="diff" role="status"></div></section>
 <section class="guide"><article><small>01 / CODE</small><h3>What lives here?</h3>Look for runtime bytes or a delegation marker at a specific block.</article><article><small>02 / CONTROL</small><h3>Where does it point?</h3>Read implementation, admin and beacon slots when runtime code is present.</article><article><small>03 / LIMITS</small><h3>What is missing?</h3>Failed reads remain unknown. A zero slot alone cannot rule out upgrades.</article></section>
 <section class="token"><small>OUR PROJECT · 369 AETHER</small>
-<h3>Try the same checks on our own 369 token</h3><p>We issued 369 on Robinhood Chain. Anyone can scan for free. The separate expanded report has a 20% discount subject to ownership verification and a balance of at least 3,333,333 tokens at two checks 6,000 blocks apart. This page requests no signatures. Token prices can fall and selling may be difficult.</p>
+<h3>Try the same checks on our own 369 token</h3><p>We issued 369 on Robinhood Chain. Anyone can scan for free. PRO discounts start at 760,000 tokens. Pons sets separate eligibility rules for its fee program. Token prices can fall and selling may be difficult.</p>
 <code>0xde4a70d9c0d0623cf8784e671e2c8e756508d211</code>
 <p><a id="sample" href="/sample-report/369">Compare our historical example</a> · <a id="pons" rel="noopener noreferrer" target="_blank" href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Verify the launch on Pons ↗</a></p></section>
-<details><summary>Optional anonymous counts</summary><p>Help us count visits, scan outcomes and Pons clicks by channel. No addresses, wallet IDs or user profiles in these counters. We remove totals older than 30 days on the next event. The RPC provider receives the address you check. Browser and network services may keep their own logs.</p>
+<details><summary>Optional anonymous counts</summary><p>Help us count visits, scan outcomes, wallet sign-ins, report actions and Pons clicks by channel. No addresses, wallet IDs or user profiles in these counters. We remove totals older than 30 days on the next event. The RPC provider receives the address you check. Browser and network services may keep their own logs.</p>
 <label><input id="counts" type="checkbox"> Allow counts for this tab</label></details>
-</main><footer>Independent 369 Aether project. Automated observations only. No endorsement by Robinhood. <a href="https://scan.369aether.net/privacy.html">Privacy</a> · <a href="https://scan.369aether.net/scan">Existing reports</a></footer></body></html>
+</main><footer>Independent 369 Aether project. Automated observations only. No endorsement by Robinhood. <a href="/privacy">Privacy</a> · <a href="#recovery">Recover a payment</a></footer></body></html>

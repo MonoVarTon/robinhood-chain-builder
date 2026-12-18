@@ -30,7 +30,7 @@ class FakeD1 {
         if (sql.includes("fulfillment_status IN ('ready', 'delivered')")) return (self.invoices.filter((x) => x.scan_id === self.bound[0] && (x.fulfillment_status === 'ready' || x.fulfillment_status === 'delivered')).sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null) as T | null;
         if (sql.includes("fulfillment_status='delivered'")) return (self.invoices.find((x) => x.invoice_id === self.bound[0] && x.fulfillment_status === 'delivered' && x.fulfillment_ref === self.bound[1]) ?? null) as T | null;
         if (sql.includes('FROM reports WHERE scan_id = ?')) return (self.reports.find((x) => x.scan_id === self.bound[0]) ?? null) as T | null;
-        if (sql.includes('FROM holder_proofs WHERE proof_hash = ?')) return (self.holderProofs.find((x) => x.proof_hash === self.bound[0]) ?? null) as T | null;
+        if (sql.includes('FROM holder_proofs WHERE proof_hash')) return (self.holderProofs.find((x) => x.proof_hash === self.bound[0]) ?? null) as T | null;
         return null;
       },
       async run() {
@@ -53,7 +53,7 @@ class FakeD1 {
   }
 }
 
-const envFor = (db: FakeD1): any => ({ PAYMENTS: db, PAYMENT_RECEIVER: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', PAYMENT_CONFIRMATIONS: '2', LAUNCH_GATE_PRICE_USD_CENTS: '2900' });
+const envFor = (db: FakeD1): any => ({ PAYMENTS: db, PAYMENT_RECEIVER: '0x2A238308633acEcDd8e4A8a8A64B802247C45321', PAYMENT_CONFIRMATIONS: '2', LAUNCH_GATE_PRICE_USD_CENTS: '499' });
 const scanId = 'scan_12345678-1234-1234-1234-123456789012';
 const txHash = `0x${'a'.repeat(64)}`;
 const otherTxHash = `0x${'b'.repeat(64)}`;
@@ -63,7 +63,7 @@ async function hashValue(value: string) { return [...new Uint8Array(await crypto
 function holderRpc(rawBalance: bigint, earlierBalance: bigint = rawBalance) {
   globalThis.fetch = (async (_input: any, init?: any) => {
     const body = JSON.parse(String(init?.body ?? '{}'));
-    const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? '0x1000000' : `0x${(body.params?.[1] === 'latest' ? rawBalance : earlierBalance).toString(16)}`;
+    const result = body.method === 'eth_chainId' ? '0x1237' : body.method === 'eth_blockNumber' ? '0x1000000' : `0x${(body.params?.[1] === 'latest' ? rawBalance : earlierBalance).toString(16).padStart(64,'0')}`;
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
   }) as typeof fetch;
 }
@@ -97,7 +97,7 @@ describe('payment adversarial invariants', () => {
     for (const asset of ['USDC', 'USDT']) {
       const result = await createInvoice(new Request('https://x/api/invoices', {
         method: 'POST',
-        headers: { 'idempotency-key': 'legacy-asset-test-' + asset, 'content-type': 'application/json' },
+        headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'legacy-asset-test-' + asset, 'content-type': 'application/json' },
         body: JSON.stringify({ scanId, asset }),
       }), envFor(db));
       assert.equal(result.status, 400);
@@ -123,66 +123,68 @@ describe('payment adversarial invariants', () => {
 
   it('rejects idempotency-key reuse across different invoice payloads', async () => {
     const db = new FakeD1();
+    db.holderProofs.push({proof_hash:await hashValue('account:https://x:'+holderProof),wallet_address:ownerWallet,expires_at:new Date(Date.now()+60000).toISOString()});
+    holderRpc(0n);
     const key = 'idempotency-key-123456';
     db.invoices.push({ idempotency_key_hash: 'placeholder', scan_id: scanId, asset: 'ETH', invoice_id: 'lg_existing' });
     // SHA-256 is deterministic; use the same key hash produced by the API through a first request.
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
-    rpcFetch();
-    const first = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG' }) }), envFor(db));
+    holderRpc(0n);
+    const first = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:499 }) }), envFor(db));
     assert.equal(first.status, 201);
-    const sameReplay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG' }) }), envFor(db));
+    const sameReplay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:499 }) }), envFor(db));
     assert.equal(sameReplay.status, 200);
     const replayJson = await sameReplay.json() as any;
     assert.equal(replayJson.idempotentReplay, true);
     assert.equal(replayJson.network, 'mainnet');
     assert.equal(replayJson.chainId, 4663);
-    assert.ok(BigInt(replayJson.amountUnits) > 29000000n && BigInt(replayJson.amountUnits) <= 29009999n, 'USDG amount = $29 plus <1 cent unique dust');
+    assert.ok(BigInt(replayJson.amountUnits) > 4990000n && BigInt(replayJson.amountUnits) <= 4999999n, 'USDG amount = $4.99 plus <1 cent unique dust');
     assert.equal(replayJson.tokenDecimals, 6);
-    const replay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'ETH' }) }), envFor(db));
+    const replay = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'ETH',plan:'single',expectedCents:499 }) }), envFor(db));
     assert.equal(replay.status, 409);
   });
 
-  it('creates an exact $23.20 USDG invoice at the discount threshold after server-side balance recheck', async () => {
+  it('creates an exact $2.99 USDG invoice at the discount threshold after server-side balance recheck', async () => {
     const db = new FakeD1();
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
-    db.holderProofs.push({ proof_hash: await hashValue(holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
+    db.holderProofs.push({ proof_hash: await hashValue('account:https://x:'+holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
     holderRpc(HOLDER_TOKEN.discountThreshold);
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': 'discount-key-123456', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'holder_discount', holderProof }) }), envFor(db));
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'discount-key-123456', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:299 }) }), envFor(db));
     assert.equal(response.status, 201);
     const invoice = await response.json() as any;
-    assert.equal(invoice.quotedUsdCents, 2320);
-    assert.equal(invoice.basePriceUsdCents, 2900);
-    assert.equal(invoice.discountPercent, 20);
-    assert.ok(BigInt(invoice.amountWei) > 23200000n && BigInt(invoice.amountWei) <= 23209999n);
+    assert.equal(invoice.quotedUsdCents, 299);
+    assert.equal(invoice.basePriceUsdCents, 499);
+    assert.equal(invoice.discountPercent, 40);
+    assert.ok(BigInt(invoice.amountWei) > 2990000n && BigInt(invoice.amountWei) <= 2999999n);
     assert.equal(invoice.benefit, 'holder_discount');
     assert.equal(invoice.holderWallet, ownerWallet);
-    assert.equal(db.invoices[0].quoted_usd_cents, 2320);
+    assert.equal(db.invoices[0].quoted_usd_cents, 299);
     assert.equal(db.invoices[0].benefit_wallet, ownerWallet);
   });
 
-  it('does not apply the paid-report discount to a 1.16M balance', async () => {
+  it('does not apply the paid-report discount below 760,000 tokens', async () => {
     const db = new FakeD1();
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
-    db.holderProofs.push({ proof_hash: await hashValue(holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
-    holderRpc(1_160_000n * 10n ** 18n);
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': 'discount-key-654321', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'holder_discount', holderProof }) }), envFor(db));
-    assert.equal(response.status, 403);
+    db.holderProofs.push({ proof_hash: await hashValue('account:https://x:'+holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
+    holderRpc(759_999n * 10n ** 18n);
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'discount-key-654321', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:299 }) }), envFor(db));
+    assert.equal(response.status, 409);
     assert.equal(db.invoices.length, 0);
   });
 
   it('denies the discount to a wallet that only acquired the threshold recently (flash-hold)', async () => {
     const db = new FakeD1();
     db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
-    db.holderProofs.push({ proof_hash: await hashValue(holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
+    db.holderProofs.push({ proof_hash: await hashValue('account:https://x:'+holderProof), wallet_address: ownerWallet, expires_at: new Date(Date.now() + 60_000).toISOString() });
     holderRpc(3_400_000n * 10n ** 18n, 0n);
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': 'flash-hold-key-12345', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'holder_discount', holderProof }) }), envFor(db));
-    assert.equal(response.status, 403);
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'flash-hold-key-12345', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:299 }) }), envFor(db));
+    assert.equal(response.status, 409);
     assert.equal(db.invoices.length, 0);
   });
 
   it('rejects a stacked or unknown benefit request', async () => {
     const db = new FakeD1();
-    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': 'stack-key-12345678', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'free_scan+holder_discount', holderProof }) }), envFor(db));
+    const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': 'stack-key-12345678', 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG', benefit: 'free_scan+holder_discount', holderProof }) }), envFor(db));
     assert.equal(response.status, 400);
     assert.equal(db.invoices.length, 0);
   });
@@ -241,10 +243,12 @@ describe('payment adversarial invariants', () => {
   });
 
   it('gives concurrent USDG invoices different exact amounts so one payment cannot be claimed by another invoice', async () => {
-    const db = new FakeD1(); db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
+    const db = new FakeD1();
+    db.holderProofs.push({proof_hash:await hashValue('account:https://x:'+holderProof),wallet_address:ownerWallet,expires_at:new Date(Date.now()+60000).toISOString()});
+    holderRpc(0n); db.reports.push({ scan_id: scanId, report_hash: 'hash-a' });
     const amounts = new Set<string>();
     for (let n = 0; n < 6; n += 1) {
-      const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { 'idempotency-key': `unique-amount-key-${n}-abcdefgh`, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset: 'USDG' }) }), envFor(db));
+      const response = await createInvoice(new Request('https://x/api/invoices', { method: 'POST', headers: { authorization:'Bearer '+holderProof,'idempotency-key': `unique-amount-key-${n}-abcdefgh`, 'content-type': 'application/json' }, body: JSON.stringify({ scanId, asset:'USDG',plan:'single',expectedCents:499 }) }), envFor(db));
       assert.equal(response.status, 201); amounts.add((await response.json() as any).amountUnits);
     }
     assert.ok(amounts.size >= 4, 'amounts should differ across invoices');

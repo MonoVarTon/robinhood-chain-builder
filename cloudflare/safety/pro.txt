@@ -1,0 +1,215 @@
+;(()=>{
+let provider,session,account,report,busy=false,epoch=0,enabled=false;
+const merchant='0x2a238308633acecdd8e4a8a8a64b802247c45321';
+const usdg='0x5fc5360d0400a0fd4f2af552add042d716f1d168';
+const chain='0x1237', addressRe=/^0x[a-f0-9]{40}$/i, hashRe=/^0x[a-f0-9]{64}$/i;
+const price=c=>'$'+(c/100).toFixed(2);
+const msg=(s,error=false)=>{ $('feedback').textContent=s;$('feedback').dataset.error=error?'yes':'no' };
+const show=id=>$(id).scrollIntoView({block:'start'});
+const ensure=(v,s)=>{if(!v)throw Error(s)};
+const clean=id=>$(id).replaceChildren();
+function logout(){
+  epoch++;session=null;account=null;report=null;
+  for(const id of ['order','checkout','content','history','payments','watches','benefits'])clean(id);
+  for(const id of ['qr','logout','reload','library','document'])$(id).hidden=true;
+  $('identity').textContent='Connect to check your tier';$('connect').textContent='Connect wallet';msg('Signed out.');
+}
+function action(btn,fn){
+ btn.onclick=async()=>{
+   if(busy)return;
+   busy=true;btn.disabled=true;msg('Working…');
+   try{await fn()}catch(e){msg(e.code===4001?'Cancelled in wallet.':String(e.message||'Request failed.').slice(0,260),true);show('feedback')}
+   finally{busy=false;btn.disabled=false}
+ };
+}
+function button(parent,label,fn){const b=node('button',label);b.type='button';parent.append(b);action(b,fn);return b}
+async function call(path,body,token=session?.proofToken,method=body?'POST':'GET',headers={}){
+ const version=epoch;
+ if(token)headers.authorization='Bearer '+token;
+ if(body)headers['content-type']='application/json';
+ const r=await fetch(path,{method,headers,body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(55000)});
+ const data=await r.json().catch(()=>null);
+ ensure(version===epoch,'Account changed. Sign in again.');
+ if(r.status===401)logout();
+ ensure(data&&r.ok,data?.error||data?.reason||'Service unavailable. Check your history before retrying.');
+ return data;
+}
+function row(id,label){const d=node('div','');d.className='line';d.append(node('span',label));$(id).append(d);return d}
+async function walletConnect(){
+ if(!window.RobinhoodWalletConnect)await new Promise((ok,bad)=>{
+   const el=document.createElement('script');el.src='/wallet-connect.bundle.js';el.onload=ok;el.onerror=()=>bad(Error('WalletConnect unavailable. Try your wallet browser.'));document.head.append(el)
+ });
+ const {projectId}=await call('/api/wallet-connect-config');
+ const wc=await window.RobinhoodWalletConnect.createProvider({projectId,metadata:{name:'369 Scan',description:'Robinhood Chain reports',url:location.origin,icons:[location.origin+'/assets/369-favicon.svg']},chains:[4663],methods:['personal_sign','eth_sendTransaction'],events:['accountsChanged','chainChanged'],showQrModal:false,rpcMap:{4663:'https://rpc.mainnet.chain.robinhood.com'}});
+ const version=epoch;
+ wc.on('display_uri',async uri=>{const qr=await window.RobinhoodWalletConnect.toDataURL(uri);if(version===epoch){$('qr').src=qr;$('qr').hidden=false}});
+ if(!wc.session)await wc.connect();
+ return wc;
+}
+async function login(wc=false){
+ logout();show('account');msg('Choose an account, then review the sign-in message.');
+ const v=epoch;
+ const p=wc?await walletConnect():window.ethereum;
+ ensure(p?.request,'No injected wallet detected. Use WalletConnect or open this page inside your wallet.');
+ const [id]=await p.request({method:'eth_requestAccounts'});
+ $('qr').hidden=true;ensure(addressRe.test(id),'Select a wallet.');count('wallet');
+ const wallet=id.toLowerCase();
+ const challenge=await call('/api/holder/challenge',{wallet});
+ ensure(challenge.wallet===wallet&&challenge.message.includes('Origin: '+location.origin+'\n')&&challenge.message.includes('Wallet: '+wallet+'\n')&&challenge.chainId===4663,'Sign-in details did not match this site.');
+ const data='0x'+Array.from(new TextEncoder().encode(challenge.message),n=>n.toString(16).padStart(2,'0')).join('');
+ const signature=await p.request({method:'personal_sign',params:[data,id]});
+ const proof=await call('/api/holder/verify',{challengeId:challenge.challengeId,signature});
+ ensure(v===epoch&&proof.verified&&proof.wallet===wallet&&proof.proofToken,'Could not verify this account.');
+ session=proof;provider=p;count('proof');
+ const changed=()=>{if(v===epoch)logout()};
+ p.on?.('accountsChanged',changed);p.on?.('disconnect',changed);
+ $('identity').textContent=wallet;$('connect').textContent=wallet.slice(0,6)+'…'+wallet.slice(-4);
+ $('logout').hidden=$('reload').hidden=false;
+ await refresh();
+}
+function showReport(r){
+ report=r;$('document').hidden=false;$('content').textContent=r.markdown;
+ msg('Report unlocked. Keep a private copy.');show('document');
+}
+async function unlock(scanId,kind){
+ const result=await call('/api/commerce/unlock',{scanId,use:kind==='trial'?'trial':kind==='pass'?'month':undefined});
+ count(kind||'reopen');await refresh();showReport(result);
+}
+function file(ext){
+ if(!report)return;
+ const a=node('a','');a.download='369-'+report.scanId+'.'+ext;
+ a.href=URL.createObjectURL(new Blob([ext==='json'?JSON.stringify(report.report,null,2):report.markdown],{type:'text/plain'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+}
+$('json').onclick=()=>file('json');$('md').onclick=()=>file('md');$('pdf').onclick=()=>window.print();
+async function watches(){
+ const result=await call('/api/commerce/watch');
+ clean('watches');
+ if(result.delayed)$('watches').append(node('p','Monitoring is delayed. The saved list is intact. Refresh to retry.'));
+ for(const w of result.watches){
+  const line=row('watches',[w.contract,w.network,w.status,w.updated||'Awaiting check',...(w.changes||[])].join(' · '));
+  button(line,'Remove',async()=>{await call('/api/commerce/watch',{id:w.id},undefined,'DELETE');await refresh()});
+ }
+}
+async function refresh(page=0){
+ const [a,status]=await Promise.all([call('/api/commerce/account?page='+page),call('/api/status',undefined,null)]);
+ ensure(a.wallet===session.wallet,'Sign in again.');account=a;enabled=status.payments==='enabled-with-manual-refund-review';
+ const b=session.benefits;
+ const missing=Math.max(0,760000-Math.floor(Number(String(session.balance).replaceAll(',',''))));
+ $('benefits').textContent=session.balance+' 369 · '+b.tier+' · '+price(b.discountedReportUsdCents)+' per report. '+(missing?'About '+missing.toLocaleString('en-US')+' more tokens to reach the first threshold. ':'')+(b.historyAvailable===false?'Historical balance unavailable. Discount unconfirmed. ':'')+(a.trialAvailable?'One free PRO report available. ':'Trial used. ')+(a.subscriptionUntil?'Pass through '+a.subscriptionUntil+' · '+a.subscriptionRemaining+' reports left. ':'');
+ clean('history');clean('payments');clean('watches');$('library').hidden=false;
+ for(const r of a.reports){
+  const box=row('history',r.network+' · '+r.contract+' · '+r.createdAt+' · '+(r.access||'Prepared'));
+  button(box,r.access?'Read':'Review',()=>r.access?unlock(r.scanId):offer(r));
+  if(r.monitorUntil&&Date.parse(r.monitorUntil)>Date.now()){
+   const input=node('input','');input.value=r.contract;input.setAttribute('aria-label','Monitor address on '+r.network);box.append(input);
+   button(box,'Monitor · '+r.monitorSlots+' slots until '+r.monitorUntil,async()=>{
+    ensure(addressRe.test(input.value),'Enter a public EVM address.');
+    await call('/api/commerce/watch',{scanId:r.scanId,network:r.network,contract:input.value});count('monitor');await refresh();show('watches')
+   });
+  }
+ }
+ for(const bill of a.invoices){
+  const box=row('payments',bill.invoiceId+' · '+price(bill.priceUsdCents)+' · '+bill.asset+' · '+bill.status);
+  button(box,'Request / check review',async()=>{const t=await call('/api/commerce/support',{invoiceId:bill.invoiceId});msg('Review: '+t.status+'. No automatic refund. Keep your invoice ID.');show('feedback')});
+  if(bill.status==='confirmed')button(box,'Read purchase',()=>unlock(bill.scanId));
+  else button(box,'Recover / verify',async()=>{
+   const token=await call('/api/commerce/recover',{invoiceId:bill.invoiceId});
+   const item=await call('/api/invoices/'+bill.invoiceId,undefined,token.accessToken);
+   verifyBox({...bill,...token},item.tx_hash||savedHash(bill.invoiceId));msg('Paste the original transaction hash. Do not pay again.');
+  });
+ }
+ if(a.page>0)button($('payments'),'Newer entries',()=>refresh(a.page-1));
+ if(a.hasMore)button($('payments'),'Older entries',()=>refresh(a.page+1));
+ await watches();
+ msg(enabled?'Signed in. Access lasts five minutes.':'New sales paused. Trials, recovery and existing access remain available.');
+}
+function offer(r){
+ clean('order');clean('checkout');
+ const box=$('order');
+ box.append(node('h3','PRO · '+r.network),node('p',r.contract+' · '+(r.snapshotBlock?'Block '+r.snapshotBlock:r.createdAt)));
+ const previous=account.invoices.find(x=>x.scanId===r.scanId&&Date.parse(x.expiresAt)>Date.now()&&x.status!=='confirmed');
+ if(previous){msg('An invoice already exists. Check purchases before paying again.');show('payments');return}
+ if(account.subscriptionRemaining>0||account.trialAvailable){
+  const pass=account.subscriptionRemaining>0;
+  button(box,pass?'Use one pass credit':'Use my free PRO report',()=>unlock(r.scanId,pass?'pass':'trial'));
+ }else if(enabled){
+  const asset=node('select','');asset.setAttribute('aria-label','Payment currency');
+  for(const a of ['USDG','ETH'])asset.append(node('option',a));box.append(asset);
+  box.append(node('p','Payment on Robinhood Chain mainnet. The exact amount includes a unique adjustment under 0.01 USDG or 100,000 wei. Network gas is extra. Review before sending.'));
+  const single=session.benefits.discountedReportUsdCents;
+  button(box,'Quote single · '+price(single),()=>invoice(r,asset.value,'single',single));
+  if(!account.subscriptionUntil)button(box,'Quote 30 days · $14.99',()=>invoice(r,asset.value,'month',1499));
+ }else box.append(node('p','Sales are paused. No payment requested.'));
+ msg('Review this saved snapshot.');show('order');
+}
+function savedHash(id){try{return localStorage.getItem('369.tx.'+id)||''}catch{return ''}}
+async function verify(i,hash,old){
+ ensure(hashRe.test(hash),'Use the 0x transaction hash from wallet history.');
+ const r=await call('/api/payments/verify',{invoiceId:i.invoiceId,txHash:hash},i.accessToken);
+ if(r.status!=='confirmed'){msg('Waiting for network confirmation. Check again, without another transfer.');return}
+ if(old)return legacyReport(i);
+ count('paid');await unlock(i.scanId,'reopen')
+}
+function verifyBox(i,hash='',old=false){
+ clean('checkout');const box=$('checkout');box.append(node('h3','Verify payment · '+i.invoiceId));
+ const input=node('input','');input.placeholder='Original transaction hash (0x…)';input.value=hash;box.append(input);
+ button(box,'Check transaction',()=>verify(i,input.value.trim(),old));
+ box.append(node('p','Pending or uncertain? Keep the original hash and recheck here. Do not send a second payment. For support use the invoice ID only.'));
+ show('checkout');return input;
+}
+async function invoice(r,asset,plan,expectedCents){
+ const key=crypto.randomUUID();
+ const i=await call('/api/invoices',{scanId:r.scanId,asset,plan,expectedCents},session.proofToken,'POST',{'Idempotency-Key':key});
+ ensure(i.chainId===4663&&i.asset===asset&&i.scanId===r.scanId&&i.quotedUsdCents===expectedCents&&i.product==='pro-'+plan&&i.accessToken&&i.recipient.toLowerCase()===merchant&&/^[1-9]\d{0,30}$/.test(i.amountWei),'Invoice details changed. Review account history.');
+ const units=BigInt(i.amountWei),token=asset==='USDG';
+ if(token)ensure(i.tokenContract.toLowerCase()===usdg&&units>=BigInt(expectedCents)*10000n&&units<BigInt(expectedCents+1)*10000n,'Unexpected USDG amount.');
+ else ensure(asset==='ETH'&&i.quotePriceUsd>=50&&i.quotePriceUsd<=1000000&&Math.abs(Number(units)*i.quotePriceUsd/1e18-expectedCents/100)<0.001,'Unexpected ETH amount.');
+ count('invoice');clean('order');
+ const box=$('order'),identity=session.wallet;
+ box.append(node('h3','Review '+i.product+' · '+price(i.quotedUsdCents)),node('p',r.contract+' · '+r.network),node('p','Send exactly '+amount(i.amountWei,token?6:18)+' '+asset+' on Robinhood Chain (4663) to '+merchant+'. Expires '+i.expiresAt+'. Gas extra.'),node('p','From '+identity+' · '+i.invoiceId));
+ const hash=verifyBox(i);
+ const pay=button(box,'Confirm transfer in wallet',async()=>{
+  const wallet=provider;
+  ensure(session?.wallet===identity&&Date.parse(session.proofExpiresAt)>Date.now(),'Sign in again and review your purchases.');
+  const first=await wallet.request({method:'eth_chainId'});
+  if(BigInt(first)!==4663n)await wallet.request({method:'wallet_switchEthereumChain',params:[{chainId:chain}]});
+  const state=await call('/api/invoices/'+i.invoiceId,undefined,i.accessToken);
+  const status=await call('/api/status',undefined,null);
+  const ids=await wallet.request({method:'eth_accounts'});
+  ensure(BigInt(await wallet.request({method:'eth_chainId'}))===4663n&&ids[0]?.toLowerCase()===identity&&session?.wallet===identity,'Check your wallet address and network.');
+  ensure(status.payments==='enabled-with-manual-refund-review'&&state.status==='created'&&!state.tx_hash&&!state.quoteExpired&&state.amount_wei===i.amountWei&&state.recipient===merchant&&Date.parse(i.expiresAt)>Date.now()+60000,'Quote unavailable. Check account history.');
+  const tx=token?{from:identity,to:usdg,value:'0x0',data:'0xa9059cbb'+merchant.slice(2).padStart(64,'0')+units.toString(16).padStart(64,'0')}:{from:identity,to:merchant,value:'0x'+units.toString(16)};
+  pay.remove();
+  msg('Check amount, asset and network in your wallet. If interrupted, recover under Purchases.');
+  const txHash=await wallet.request({method:'eth_sendTransaction',params:[tx]});
+  ensure(hashRe.test(txHash),'Check wallet history for the hash. Do not pay twice.');
+  hash.value=txHash;try{localStorage.setItem('369.tx.'+i.invoiceId,txHash)}catch{}
+  await verify(i,txHash,false);
+ });
+ msg('Only the wallet confirmation transfers funds.');show('order');
+}
+async function legacyReport(i){
+ const r=await call('/api/reports/'+i.scanId,undefined,i.accessToken);
+ showReport({report:JSON.parse(r.json_report),markdown:r.markdown_report,scanId:i.scanId});
+}
+action($('legacy'),async()=>{
+ const record=JSON.parse(localStorage.getItem('rcb.pendingPayment.v1')||'null'),i=record?.invoice;
+ ensure(i?.accessToken&&/^scan_[a-f0-9-]{36}$/i.test(i.scanId)&&/^lg_[a-f0-9-]{36}$/i.test(i.invoiceId),'No old receipt on this device. Contact support with the invoice ID.');
+ const state=await call('/api/invoices/'+i.invoiceId,undefined,i.accessToken);
+ if(state.status==='confirmed')return legacyReport(i);
+ verifyBox(i,record.txHash||state.tx_hash,true);msg('Original receipt found.');
+});
+$('connect').onclick=()=>show('account');
+action($('injected'),()=>login());action($('wc'),()=>login(true));
+$('logout').onclick=()=>{const p=provider;logout();provider=null;if(p?.session)p.disconnect?.().catch(()=>{})};
+$('holderLink').onclick=()=>count('pons');action($('reload'),refresh);
+action($('prepare'),async()=>{
+ ensure(session,'First connect a wallet and sign the login message.');
+ ensure(current?.kind==='runtime'&&current.hash,'Run a free contract scan first. A historical sample cannot be purchased.');
+ stop();const target=current;msg('Preparing a private report for block '+current.block+'…');
+ const result=await call('/api/scan',{network:target.network,contractAddress:target.address,readOnlyAcknowledged:true,block:target.block,hash:target.hash});
+ ensure(result.blockHash===target.hash&&result.report.snapshotBlock===target.block&&result.report.network===target.network&&result.report.contract===target.address.toLowerCase(),'Snapshot changed. Refresh before making a purchase.');
+ count('prepare');await refresh();offer({...result.report,scanId:result.scanId});
+});
+try{if(localStorage.getItem('rcb.pendingPayment.v1'))$('recovery').open=true}catch{}
+})();

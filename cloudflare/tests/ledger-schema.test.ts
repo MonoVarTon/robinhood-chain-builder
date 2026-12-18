@@ -44,9 +44,10 @@ for (const kind of ['empty', 'pre-v2', 'upgraded'] as const) {
       assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('invoices')").get()?.n,26);
       const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name").all();
       assert.deepEqual(indexes.map(row => row.name),[
+        'commercial_grants','commercial_history','commercial_support_status','commercial_trial','commercial_wallet',
         'holder_benefit_usage_wallet_idx','holder_challenges_expiry_idx','holder_proofs_expiry_idx',
         'idx_scan_ledger_created_at','invoices_fulfillment_status_idx','invoices_scan_id_idx',
-        'invoices_status_idx','invoices_token_contract_idx','invoices_tx_hash_idx'
+        'invoices_status_idx','invoices_token_contract_idx','invoices_tx_hash_idx','watch_due','watch_invoice','watch_until'
       ]);
       assert.equal(db.prepare("UPDATE invoices SET status='expired'").run().changes,before.length);
       for (const asset of ['ETH','USDG']) create(db,asset,asset);

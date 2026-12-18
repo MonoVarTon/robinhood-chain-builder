@@ -1,0 +1,82 @@
+"""Offline browser exercise of the deployable HTML and JS. No provider, real keys or RPC."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+from urllib.parse import urlsplit
+import json
+
+root=Path(__file__).resolve().parents[1]/"safety"
+origin="https://example.test"
+wallet="0x"+"a"*40
+contract="0x"+"b"*40
+hash_="0x"+"c"*64
+receipt="0x"+"d"*64
+merchant="0x2a238308633acecdd8e4a8a8a64b802247c45321"
+usdg="0x5fc5360d0400a0fd4f2af552add042d716f1d168"
+def intercept(route):
+    req=route.request
+    path=urlsplit(req.url).path
+    assert req.url.startswith(origin+"/")
+    assets={"/safety/":("index.html","text/html"),"/safety/app.js":("client.txt","application/javascript"),"/safety/app.css":("design.txt","text/css")}
+    if path in assets:
+        file,kind=assets[path]
+        content=(root/file).read_text("utf8")
+        if file=="client.txt":content+="\n"+(root/"pro.txt").read_text("utf8")
+        return route.fulfill(body=content,content_type=kind+"; charset=utf-8")
+    def reply(**fields):return route.fulfill(json=fields)
+    body=req.post_data_json if req.post_data else {}
+    if path=="/safety/check":return reply(network="mainnet",address=contract,block="50",hash=hash_,kind="runtime",chainId=4663,checks=[],rules=4,explorer=origin)
+    if path=="/api/status":return reply(payments="enabled-with-manual-refund-review")
+    if path=="/api/holder/challenge":return reply(wallet=wallet,message="Origin: "+origin+"\nWallet: "+wallet+"\nNonce: fixture",challengeId="id",chainId=4663)
+    if path=="/api/holder/verify":return reply(wallet=wallet,verified=True,proofToken="f"*64,proofExpiresAt="2099-01-01",balance="760000",benefits=dict(tier="holder",discountedReportUsdCents=299))
+    if path=="/api/commerce/account":return reply(wallet=wallet,trialAvailable=not state["trial"],reports=[],invoices=[])
+    if path=="/api/commerce/watch":return reply(watches=[])
+    if path=="/api/scan":
+        assert body["hash"]==hash_
+        state["id"]+=1
+        return reply(scanId=str(state["id"]),blockHash=hash_,report=dict(contract=contract,network="mainnet",snapshotBlock="50"))
+    if path=="/api/commerce/unlock":
+        if not state["paid"]:assert body.get("use")=="trial" and not state["trial"]
+        state["trial"]=True
+        return reply(scanId=body["scanId"],report={},markdown="Private report "+body["scanId"])
+    if path=="/api/invoices":
+        assert body["expectedCents"]==299
+        return reply(invoiceId="fixture",asset="USDG",tokenContract=usdg,chainId=4663,recipient=merchant,accessToken="test",quotedUsdCents=299,amountWei="2990001",expiresAt="2099-01-01",product="pro-single",scanId=body["scanId"])
+    if path=="/api/invoices/fixture":return reply(status="created",recipient=merchant,amount_wei="2990001")
+    if path=="/api/payments/verify":
+        assert body["txHash"]==receipt
+        state["paid"]=True
+        return reply(status="confirmed")
+    raise AssertionError(path)
+with sync_playwright() as pw:
+    browser=pw.chromium.launch()
+    for width in (360,1440):
+        state={"trial":False,"paid":False,"id":0}
+        p=browser.new_page(viewport=dict(width=width,height=800))
+        p.set_default_timeout(5000)
+        p.route("**/*",intercept)
+        p.add_init_script("""window.sent=[];window.ethereum={request:async({method,params})=>{
+        if(method==='eth_sendTransaction'){sent.push(params[0]);return '0x'+'d'.repeat(64)}
+        if(method==='eth_chainId')return '0x1237';
+        if(method==='personal_sign')return 'signature';
+        return ['0x'+'a'.repeat(40)]}}""")
+        p.goto(origin+"/safety/")
+        p.fill("#address",contract)
+        p.click("#go")
+        p.click("#injected")
+        expect(p.locator("#benefits")).to_contain_text("$2.99")
+        p.click("#prepare")
+        p.get_by_text("Use my free PRO report").click()
+        expect(p.locator("#content")).to_contain_text("Private report 1")
+        p.click("#prepare")
+        p.get_by_text("Quote single",exact=False).click()
+        expect(p.locator("#order")).to_contain_text("2.990001")
+        assert p.evaluate("sent.length===0 && document.documentElement.scrollWidth<=innerWidth")
+        p.get_by_text("Confirm transfer in wallet").click()
+        expect(p.locator("#content")).to_contain_text("Private report 2")
+        tx=p.evaluate("sent")
+        assert len(tx)==1 and tx[0]["to"]==usdg and tx[0]["data"]=="0xa9059cbb"+merchant[2:].zfill(64)+format(2990001,'064x')
+        p.click("#logout")
+        assert not p.inner_text("#content")
+        p.close()
+    browser.close()
+print("Two widths, signed tier, trial, correct quote, explicit click, fixture only, private report and logout passed")

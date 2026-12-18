@@ -15,7 +15,9 @@ def respond(route):
     path = r.url.removeprefix(origin)
     if path in assets:
         file, mime = assets[path]
-        return route.fulfill(body=(root/file).read_bytes(), content_type=mime)
+        body=(root/file).read_bytes()
+        if file=='client.txt': body+=b'\n'+(root/'pro.txt').read_bytes()
+        return route.fulfill(body=body, content_type=mime)
     if path == '/safety/count':
         counts.append(r.post_data_json)
         return route.fulfill(status=204)
@@ -35,13 +37,16 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch()
     for width in [360,1440]:
         page=browser.new_page(viewport={"width":width,"height":740})
+        page.add_init_script("window.walletRequests=[];window.ethereum={request:async ({method})=>{window.walletRequests.push(method);throw Error('unexpected wallet request')}}")
         page.set_default_timeout(4000)
         page.route("**/*",respond)
         page.on("pageerror",lambda err: errors.append(str(err)))
         page.goto(origin+"/safety/")
         box=page.locator("#go").bounding_box()
         assert box["y"]+box["height"] < 740, box
-        assert not page.locator("button").filter(has_text="wallet").count()
+        expect(page.locator("#connect")).to_be_visible()
+        expect(page.locator("#library")).to_be_hidden()
+        assert not errors,errors
         page.fill("#address","0x123")
         page.click("#go")
         expect(page.locator("#notice")).to_contain_text("40 hexadecimal")
@@ -96,6 +101,7 @@ with sync_playwright() as pw:
         page.click('#clear')
         assert not page.evaluate("localStorage.getItem('369.baseline.v2')")
         assert not counts
+        assert not page.evaluate("window.walletRequests")
         page.close()
     browser.close()
 assert len(posts)==32 and not errors,(posts,errors)

@@ -39,7 +39,7 @@ const body = (value: unknown) => ({ method: 'POST', headers: { 'content-type': '
 function rpcBalance(raw: bigint) {
   globalThis.fetch = (async (_input: any, init?: any) => {
     const call = JSON.parse(String(init?.body ?? '{}'));
-    const result = call.method === 'eth_chainId' ? '0x1237' : `0x${raw.toString(16)}`;
+    const result = call.method === 'eth_chainId' ? '0x1237' : `0x${raw.toString(16).padStart(64,'0')}`;
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
   }) as typeof fetch;
 }
@@ -77,8 +77,8 @@ describe('369 holder entitlement verification', { concurrency: false }, () => {
     assert.equal(result.wallet, owner.address.toLowerCase());
     assert.equal(result.balance, '1160000');
     assert.equal(result.benefits.freeScanEligible, true);
-    assert.equal(result.benefits.discountEligible, false);
-    assert.equal(result.benefits.discountedReportUsdCents, 2320);
+    assert.equal(result.benefits.discountEligible, true);
+    assert.equal(result.benefits.discountedReportUsdCents, 299);
     assert.equal(result.benefits.stackingAllowed, false);
     assert.equal(db.proofs.length, 1);
     assert.ok(Date.parse(result.proofExpiresAt) > Date.now());
@@ -126,4 +126,12 @@ describe('369 holder entitlement verification', { concurrency: false }, () => {
     assert.equal(response.status, 502);
     assert.equal(db.proofs.length, 0);
   });
+});
+
+it('does not redeem a signature on a different origin sharing the ledger',async()=>{
+ const db=new FakeD1();
+ const challenge=await issueChallenge(db);
+ const signature=await owner.signMessage({message:challenge.message});
+ const res=await verifyHolderSignature(new Request('https://other.invalid/api/holder/verify',body({challengeId:challenge.challengeId,signature})),envFor(db));
+ assert.equal(res.status,409);assert.equal(db.proofs.length,0);
 });

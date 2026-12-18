@@ -18,8 +18,8 @@ export const HOLDER_TOKEN = {
   address: '0xde4a70d9c0d0623cf8784e671e2c8e756508d211',
   chainId: 4663,
   decimals: 18,
-  freeScanThreshold: 1_000_000n * 10n ** 18n,
-  discountThreshold: 3_333_333n * 10n ** 18n,
+  freeScanThreshold: 0n,
+  discountThreshold: 760_000n * 10n ** 18n,
 } as const;
 
 export function holderBenefitsForBalance(rawBalance: bigint) {
@@ -70,7 +70,7 @@ export async function readHolderBalance(wallet: string, env: HolderEnv, blockTag
   if (typeof chain !== 'string' || BigInt(chain) !== BigInt(HOLDER_TOKEN.chainId)) throw new Error('Configured holder RPC is not Robinhood Chain mainnet.');
   const data = `0x70a08231${encodeAddressArgument(wallet)}`;
   const result = await rpc(env, 'eth_call', [{ to: HOLDER_TOKEN.address, data }, blockTag]);
-  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Token balance response was invalid.');
+  if (typeof result !== 'string' || !/^0x[0-9a-f]{64}$/i.test(result)) throw new Error('Token balance response was invalid.');
   const raw = BigInt(result);
   const scale = 10n ** BigInt(HOLDER_TOKEN.decimals);
   const whole = raw / scale;
@@ -100,7 +100,7 @@ export async function createHolderChallenge(request: Request, env: HolderEnv): P
     `Nonce: ${nonce}`,
     `Issued At: ${new Date(now).toISOString()}`,
     `Expiration Time: ${new Date(expires).toISOString()}`,
-    'Purpose: Verify 369 Aether holder eligibility. This signature does not authorize a transaction.',
+    'Purpose: Verify 369 Aether holder eligibility and sign in to access your private reports, claim your trial, and recover invoices for five minutes. This signature does not authorize a transaction.',
   ].join('\n');
   const expiredCutoff = new Date(now - 60_000).toISOString();
   await env.PAYMENTS.prepare('DELETE FROM holder_challenges WHERE expires_at < ?').bind(expiredCutoff).run().catch(() => {});
@@ -121,7 +121,7 @@ export async function verifyHolderSignature(request: Request, env: HolderEnv): P
 
   const challenge = await env.PAYMENTS.prepare('SELECT challenge_id, wallet_address, message, expires_at, consumed_at FROM holder_challenges WHERE challenge_id = ?')
     .bind(body.challengeId).first<{ challenge_id: string; wallet_address: string; message: string; expires_at: string; consumed_at: string | null }>();
-  if (!challenge || challenge.consumed_at || Date.now() >= Date.parse(challenge.expires_at)) return json({ error: 'Holder challenge is missing, expired, or already used. Request a new signature challenge.' }, 409);
+  if (!challenge || !challenge.message.includes("Origin: "+new URL(request.url).origin+"\n") || !challenge.message.includes("recover invoices") || challenge.consumed_at || Date.now() >= Date.parse(challenge.expires_at)) return json({ error: 'Holder challenge is missing, expired, or already used. Request a new signature challenge.' }, 409);
 
   let recovered: string;
   try { recovered = await recoverMessageAddress({ message: challenge.message, signature: body.signature as `0x${string}` }); }
@@ -140,9 +140,10 @@ export async function verifyHolderSignature(request: Request, env: HolderEnv): P
   const proofToken = randomHex();
   const proofExpiry = new Date(now.getTime() + PROOF_TTL_MS).toISOString();
   await env.PAYMENTS.prepare('INSERT INTO holder_proofs (proof_hash, wallet_address, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .bind(await sha256(proofToken), normalizeAddress(challenge.wallet_address), proofExpiry, now.toISOString()).run();
+    .bind(await sha256('account:'+new URL(request.url).origin+':'+proofToken), normalizeAddress(challenge.wallet_address), proofExpiry, now.toISOString()).run();
   const rawBalance = BigInt(balance.raw);
   const eligibility = holderBenefitsForBalance(rawBalance);
+  const tier = await verifiedTier(env, challenge.wallet_address, rawBalance).catch(()=>null);
   return json({
     verified: true,
     wallet: normalizeAddress(challenge.wallet_address),
@@ -151,31 +152,33 @@ export async function verifyHolderSignature(request: Request, env: HolderEnv): P
     proofExpiresAt: proofExpiry,
     benefits: {
       freeScanEligible: eligibility.freeScanEligible,
-      freeScanThreshold: '1000000',
-      discountEligible: eligibility.discountEligible,
-      discountThreshold: '3333333',
-      discountPercent: 20,
-      discountedReportUsdCents: 2320,
-      fullReportUsdCents: 2900,
-      freeScanNote: 'The bounded public summary remains available to everyone; holder verification does not grant the full paid report for free.',
+      freeScanThreshold: '0',
+      discountThreshold: '760000',
+      ...(tier ?? tierOf(0n)),
+      historyAvailable: tier !== null,
+      fullReportUsdCents: 499,
+      freeScanNote: 'One PRO trial per verified wallet, subject to previous use.',
       stackingAllowed: false,
     },
   });
 }
 
-export async function verifyDiscountProof(env: HolderEnv, proofToken: string): Promise<{ wallet: string; balance: { raw: string; formatted: string } } | null> {
-  if (!env.PAYMENTS || !/^[0-9a-f]{64}$/i.test(proofToken)) return null;
-  const proofHash = await sha256(proofToken);
-  const proof = await env.PAYMENTS.prepare('SELECT wallet_address, expires_at FROM holder_proofs WHERE proof_hash = ?')
-    .bind(proofHash).first<{ wallet_address: string; expires_at: string }>();
-  if (!proof || Date.now() >= Date.parse(proof.expires_at)) return null;
-  const balance = await readHolderBalance(proof.wallet_address, env);
-  if (BigInt(balance.raw) < HOLDER_TOKEN.discountThreshold) return null;
-  // Flash-hold guard: the wallet must also have held the threshold ~10 minutes (6000 blocks) ago.
-  const head = BigInt(String(await rpc(env, 'eth_blockNumber', [])));
-  if (head > HOLDER_LAG_BLOCKS) {
-    const earlier = await readHolderBalance(proof.wallet_address, env, `0x${(head - HOLDER_LAG_BLOCKS).toString(16)}`);
-    if (BigInt(earlier.raw) < HOLDER_TOKEN.discountThreshold) return null;
-  }
-  return { wallet: normalizeAddress(proof.wallet_address), balance };
+
+export function tierOf(balance: bigint) {
+  const whole=balance/(10n**18n);
+  const [tier,discountedReportUsdCents,discountPercent,monitorDays,monitorSlots] =
+    whole>=7600000n ? ['sentinel',199,60,7,10] as const :
+    whole>=2500000n ? ['guardian',249,50,7,5] as const :
+    whole>=760000n ? ['holder',299,40,7,1] as const :
+    ['standard',499,0,1,1] as const;
+  return {tier,discountedReportUsdCents,discountPercent,monitorDays,monitorSlots,discountEligible:discountPercent>0};
+}
+export async function verifiedTier(env:HolderEnv,wallet:string,current?:bigint) {
+  const amount=current??BigInt((await readHolderBalance(wallet,env)).raw);
+  if(amount<HOLDER_TOKEN.discountThreshold)return tierOf(0n);
+  const head=BigInt(String(await rpc(env,'eth_blockNumber',[])));
+  if(head<HOLDER_LAG_BLOCKS)throw Error('History unavailable');
+  const at=async(n:bigint)=>BigInt((await readHolderBalance(wallet,env,'0x'+n.toString(16))).raw);
+  const [latest,earlier]=await Promise.all([at(head),at(head-HOLDER_LAG_BLOCKS)]);
+  return tierOf([amount,latest,earlier].reduce((a,b)=>a<b?a:b));
 }

@@ -22,9 +22,13 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
     db.exec(sql('migrations/' + file));
   }
   db.prepare("INSERT INTO reports VALUES (?, ?, 'mainnet', 'fixture', '1', '{}', 'text', '2026-01-01')").run(scanId, digest('{}\ntext'));
-  db.prepare("INSERT INTO holder_proofs VALUES (?, ?, '2099-01-01', '2026-01-01')").run(digest(proof), holder);
+  db.prepare("INSERT INTO holder_proofs VALUES (?, ?, '2099-01-01', '2026-01-01')").run(digest('account:https://local.invalid:'+proof), holder);
 
-  const settings = { price: '3000.00', unavailable: false, calls: 0, history: true, rpcDown: false };
+  db.prepare("INSERT INTO commercial_scans (scan_id,wallet,created_at) VALUES (?,?,'2026-01-01')").run(scanId,holder);
+  const secondScan='scan_'+crypto.randomUUID();
+  db.prepare("INSERT INTO reports VALUES (?, ?, 'mainnet', 'fixture', '1', '{}', 'text', '2026-01-01')").run(secondScan, digest('{}\ntext'));
+  db.prepare("INSERT INTO commercial_scans (scan_id,wallet,created_at) VALUES (?,?,'2026-01-01')").run(secondScan,holder);
+  const settings = {discount:false, price: '3000.00', unavailable: false, calls: 0, history: true, rpcDown: false };
   const hooks: { afterRead?: (query: string) => void } = {};
   const unexpected: string[] = [];
   const blocks: string[] = [];
@@ -44,7 +48,7 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
       if (method === 'eth_call') {
         blocks.push(params[1]);
         const atThreshold = params[1] === 'latest' || settings.history;
-        return Response.json({ result: '0x' + (3333333n * 10n ** 18n - (atThreshold ? 0n : 1n)).toString(16) });
+        return Response.json({ result: '0x' + (settings.discount?760000n * 10n ** 18n - (atThreshold ? 0n : 1n):0n).toString(16).padStart(64,'0') });
       }
     }
     unexpected.push(url);
@@ -55,7 +59,7 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
   t.mock.method(crypto, 'getRandomValues', (arr: Uint32Array) => arr.fill(random.value));
   const env: PaymentEnv = {
     PAYMENT_RECEIVER: recipient, ROBINHOOD_MAINNET_RPC: 'https://rpc.invalid',
-    LAUNCH_GATE_PRICE_USD_CENTS: '2900',
+    LAUNCH_GATE_PRICE_USD_CENTS: '499',
     PAYMENTS: { prepare(query) {
       const statement = db.prepare(query);
       let args: SQLInputValue[] = [];
@@ -66,13 +70,12 @@ function fixture(t: TestContext, rpc?: (method: string, params: string[]) => unk
       };
     } },
   };
-  const issue = (asset: string, discount = false, id = key, scan = scanId) =>
-    createInvoice(new Request('https://local.invalid/api/invoices', {
-      method: 'POST', headers: { 'Idempotency-Key': id, 'content-type': 'application/json' },
-      body: JSON.stringify({ scanId: scan, asset, ...(discount ? { benefit: 'holder_discount', holderProof: proof } : {}) }),
-    }), env);
+  const issue = (asset: string, discount = false, id = key, scan = scanId) => {settings.discount=discount;return createInvoice(new Request('https://local.invalid/api/invoices', {
+      method: 'POST', headers: { authorization:'Bearer '+proof, 'Idempotency-Key': id, 'content-type': 'application/json' },
+      body: JSON.stringify({ scanId: scan, asset, plan:'single',expectedCents:discount?299:499 }),
+    }), env);};
   const rows = () => db.prepare('SELECT * FROM invoices').all();
-  return { hooks, issue, env, rows, blocks, settings, db, random };
+  return { secondScan,hooks, issue, env, rows, blocks, settings, db, random };
 }
 
 for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
@@ -81,12 +84,12 @@ for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
     const response = await issue(asset,discounted);
     assert.equal(response.status,201);
     const bill = await response.json() as Record<string,any>;
-    const cents = discounted ? 2320 : 2900;
-    const base = asset === 'ETH' ? (discounted ? 7733333333333334n : 9666666666666667n)
-      : (discounted ? 23200000n : 29000000n);
+    const cents = discounted ? 299 : 499;
+    const base = asset === 'ETH' ? (discounted ? 996666666666667n : 1663333333333334n)
+      : (discounted ? 2990000n : 4990000n);
     assert.equal(bill.quotedUsdCents,cents);
-    assert.equal(bill.basePriceUsdCents,2900);
-    assert.equal(bill.discountPercent,discounted ? 20 : 0);
+    assert.equal(bill.basePriceUsdCents,499);
+    assert.equal(bill.discountPercent,discounted ? 40 : 0);
     assert.equal(bill.amountUnits,(base+1n).toString());
     assert.equal(bill.amountWei,bill.amountUnits);
     assert.equal(bill.asset,asset);
@@ -96,14 +99,14 @@ for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
     assert.equal(bill.chainId,4663);
     assert.equal(bill.recipient,recipient.toLowerCase());
     assert.equal(Date.parse(bill.expiresAt)-Date.parse(bill.createdAt),900000);
-    assert.deepEqual(blocks,discounted ? ['latest','0xfa0'] : []);
+    assert.deepEqual(blocks,discounted ? ['latest','0x2710','0xfa0'] : ['latest']);
     const [saved] = rows();
     assert.equal(saved.report_hash, digest('{}\ntext'));
     assert.equal(saved.scan_id,scanId);
     assert.equal(saved.access_token_hash,digest(bill.accessToken));
-    assert.equal(saved.idempotency_key_hash,digest(key));
+    assert.equal(saved.idempotency_key_hash,digest(holder+':'+key));
     assert.equal(saved.amount_wei,bill.amountUnits);
-    assert.equal(saved.benefit_wallet,discounted ? holder : null);
+    assert.equal(saved.benefit_wallet,holder);
     assert.equal(saved.token_contract,bill.tokenContract ?? null);
     settings.price='4000';
     env.LAUNCH_GATE_PRICE_USD_CENTS='4900';
@@ -113,7 +116,7 @@ for (const asset of ['ETH','USDG']) for (const discounted of [false,true]) {
     for (const field of ['invoiceId','amountUnits','asset','recipient','expiresAt','createdAt','quotedUsdCents']) {
       assert.equal(again[field],bill[field]);
     }
-    assert.equal(again.basePriceUsdCents,2900);
+    assert.equal(again.basePriceUsdCents,499);
     assert.ok(!('accessToken' in again));
     assert.equal(settings.calls,asset==='ETH' ? 1 : 0);
     assert.equal((await issue(asset==='ETH' ? 'USDG' : 'ETH',discounted)).status,409);
@@ -148,7 +151,7 @@ test('missing snapshot, expired proof, insufficient history and unavailable RPC'
   const { db,issue,settings,rows }=fixture(t);
   assert.equal((await issue('ETH',false,key,scanId.replace('1234','9999'))).status,404);
   settings.history=false;
-  assert.equal((await issue('USDG',true)).status,403);
+  assert.equal((await issue('USDG',true)).status,409);
   settings.rpcDown=true;
   assert.equal((await issue('USDG',true)).status,502);
   db.exec("UPDATE holder_proofs SET expires_at='2000-01-01'");
@@ -157,14 +160,14 @@ test('missing snapshot, expired proof, insufficient history and unavailable RPC'
 });
 
 test('one active amount per asset and a bounded retry when suffixes collide', async t => {
-  const { issue,rows,random,env }=fixture(t);
+  const { issue,rows,random,env,secondScan }=fixture(t);
   env.PAYMENT_QUOTE_TTL_SECONDS='60';
   const first = await issue('USDG');
   assert.equal(first.status,201);
-  assert.equal((await issue('USDG',false,key+'b')).status,503);
+  assert.equal((await issue('USDG',false,key+'b',secondScan)).status,503);
   random.value=9998;
-  assert.equal((await issue('USDG',false,key+'b')).status,201);
-  assert.deepEqual(rows().map(x=>x.amount_wei).sort(),['29000001','29009999']);
+  assert.equal((await issue('USDG',false,key+'b',secondScan)).status,201);
+  assert.deepEqual(rows().map(x=>x.amount_wei).sort(),['4990001','4999999']);
   const [row]=rows();
   assert.equal(Date.parse(String(row.expires_at))-Date.parse(String(row.created_at)),60000);
 });
@@ -179,10 +182,10 @@ test('simultaneous issuance returns only one access token for the same key', asy
   assert.equal(rows().length,1);
 });
 
-test('concurrent distinct keys cannot reserve the same active amount', async t => {
+test('concurrent distinct keys cannot buy the same report twice', async t => {
   const { issue,rows }=fixture(t);
   const pair=await Promise.all([issue('USDG'),issue('USDG',false,key+'other')]);
-  assert.deepEqual(pair.map(r=>r.status).sort(),[201,503]);
+  assert.deepEqual(pair.map(r=>r.status).sort(),[201,409]);
   assert.equal(rows().length,1);
 });
 
@@ -194,7 +197,7 @@ test('rounds the provider decimal once, rounds wei up, and keeps the top ETH suf
   const bill=await (await issue('ETH')).json() as Record<string,any>;
   assert.equal(bill.quotePriceUsd,3000.123457);
   const wei=BigInt(bill.amountWei)-99999n;
-  const numerator=2900n * 10n**22n;
+  const numerator=499n * 10n**22n;
   assert.ok((wei-1n)*3000123457n < numerator && wei*3000123457n >= numerator);
   assert.equal(Date.parse(bill.expiresAt)-Date.parse(bill.createdAt),900000);
 });
@@ -221,14 +224,11 @@ test('an expired key replays the original deadline and never reissues access', a
   assert.equal(rows().length,1);
 });
 
-test('does not invent a base price if two prices round to the same holder quote', async t => {
-  const { issue,env }=fixture(t);
-  env.LAUNCH_GATE_PRICE_USD_CENTS='2902';
-  assert.equal((await issue('USDG',true)).status,201);
-  env.LAUNCH_GATE_PRICE_USD_CENTS='4900';
-  const replay = await (await issue('USDG',true)).json() as Record<string,unknown>;
-  assert.equal(replay.quotedUsdCents,2322);
-  assert.ok(!('basePriceUsdCents' in replay));
+test('invoice requires proof, binding and exact expected price',async t=>{
+  const {env,db,issue}=fixture(t);
+  assert.equal((await createInvoice(new Request('https://local.invalid/api/invoices',{method:'POST',headers:{'idempotency-key':key},body:JSON.stringify({scanId,asset:'ETH',plan:'single',expectedCents:499})}),env)).status,403);
+  db.exec("UPDATE commercial_scans SET wallet='other'");
+  assert.equal((await issue('ETH')).status,404);
 });
 
 const txHash = '0x' + 'a'.repeat(64);
@@ -238,7 +238,7 @@ const hex = (x: bigint | number) => '0x' + x.toString(16);
 
 async function payment(t: TestContext, asset = 'ETH') {
   const calls: string[] = [];
-  const responses: Record<string, any> = { eth_chainId: '0x1237', eth_blockNumber: '0x11' };
+  const responses: Record<string, any> = { eth_call: '0x'+'0'.repeat(64),eth_chainId: '0x1237', eth_blockNumber: '0x11' };
   const context = fixture(t, (method, params) => {
     calls.push(method);
     const result = responses[method];
@@ -248,7 +248,7 @@ async function payment(t: TestContext, asset = 'ETH') {
   const token = asset === 'USDG';
   const amount = BigInt(bill.amountUnits);
   const block = { hash: blockHash, number: '0x10', timestamp: hex(Math.ceil(Date.parse(bill.createdAt) / 1000)) };
-  const tx = { hash: txHash, blockHash, blockNumber: block.number, chainId: '0x1237',
+  const tx = { from:holder, hash: txHash, blockHash, blockNumber: block.number, chainId: '0x1237',
     to: token ? usdg : bill.recipient, value: token ? '0x0' : hex(amount) };
   const log = { address: usdg, transactionHash: txHash, blockHash, removed: false,
     topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
@@ -345,7 +345,7 @@ test('two valid concurrent hashes cannot replace each other', async t => {
 test('another invoice cannot reuse a recorded hash', async t => {
   const p = await payment(t);
   p.random.value = 42;
-  const other = await (await p.issue('ETH', false, 'second-invoice-test')).json() as any;
+  const other = await (await p.issue('ETH', false, 'second-invoice-test',p.secondScan)).json() as any;
   p.db.prepare('UPDATE invoices SET tx_hash=? WHERE invoice_id=?').run(txHash, other.invoiceId);
   assert.equal((await p.verify()).status, 409);
   assert.notEqual((await p.report()).status, 200);
@@ -489,4 +489,57 @@ test('manual review only acknowledges one actual transition, without disclosing 
   }
   p.db.exec("UPDATE invoices SET status='reorged', fulfillment_status='delivered', reconciled_at=NULL");
   assert.equal((await run()).status, 409);
+});
+
+import {commerce} from '../src/commerce.js';
+for(const asset of ['ETH','USDG']){
+  test(asset+' rejects wrong payer and signed recovery redelivers only after exact payment',async t=>{
+    const p=await payment(t,asset);
+    const unlock=()=>commerce(new Request('https://local.invalid/api/commerce/unlock',{method:'POST',headers:{authorization:'Bearer '+proof},body:JSON.stringify({scanId})}),p.env);
+    p.tx.from=recipient;
+    assert.equal((await p.verify()).status,402);
+    p.tx.from=holder;
+    if(asset==='USDG'){
+      const sender=p.log.topics[1];
+      p.log.topics[1]=zeroTopic();
+      assert.equal((await p.verify()).status,402);
+      p.log.topics[1]=sender;
+    }
+    assert.equal((await p.verify()).status,200);
+    const granted=await unlock();
+    assert.equal(granted.status,200);
+    const data=await granted.json() as any;
+    assert.equal(data.access,'single');
+    assert.equal(data.monitorSlots,1);
+    assert.equal(data.markdown,'text');
+    assert.equal((await p.report()).status,200);
+    assert.equal((await unlock()).status,200);
+  });
+}
+function zeroTopic(){return '0x'+'0'.repeat(64)}
+
+test('already granted reports, unsettled and paid invoices reject new orders without breaking replay',async t=>{
+  const p=fixture(t);
+  const again=()=>p.issue('USDG',false,key+'-other');
+  for(const grant of ['trial','lg_existing_pass']){
+    p.db.prepare('UPDATE commercial_scans SET grant_ref=? WHERE scan_id=?').run(grant,scanId);
+    assert.equal((await again()).status,409);
+  }
+  p.db.prepare('UPDATE commercial_scans SET grant_ref=NULL WHERE scan_id=?').run(scanId);
+  assert.equal((await p.issue('ETH')).status,201);
+  assert.equal((await again()).status,409);
+  for(const state of ['confirmed','awaiting_confirmations']){
+    p.db.prepare("UPDATE invoices SET status=?,expires_at='2000-01-01'").run(state);
+    assert.equal((await again()).status,409);
+    assert.equal((await p.issue('ETH')).status,200);
+  }
+  p.db.exec("UPDATE invoices SET status='created'");
+  assert.equal((await again()).status,201);
+  assert.equal(p.rows().length,2);
+});
+test('racing distinct assets cannot both reserve a scan',async t=>{
+  const p=fixture(t);
+  const results=await Promise.all([p.issue('ETH'),p.issue('USDG',false,key+'-usd')]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+  assert.equal(p.rows().length,1);
 });

@@ -46,7 +46,7 @@ function render(r,sample=false){
 }
 const sample={kind:'runtime',network:'mainnet',chainId:4663,block:'140210328',address:'0xde4a70d9c0d0623cf8784e671e2c8e756508d211',digest:'26435589301706b0d67c1478eb1437130672ce6409309f2922528bf37a8fa5b9',checks:[],explorer:'https://robinhoodchain.blockscout.com'};
 const ref=new URLSearchParams(location.search).get('ref');
-const source=['x','tg','discord','github','pons','reddit'].includes(ref)?ref:'direct';
+const source=['x','tg','discord','github','pons','reddit','dev'].includes(ref)?ref:'direct';
 const storageKey='369.baseline.v2';
 let current=null,watching=false,timer,scans=0;
 try{$('counts').checked=sessionStorage.getItem('369.counts')==='yes'}catch{}

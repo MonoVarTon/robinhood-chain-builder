@@ -1,6 +1,7 @@
 import {handleScan} from '../src/safety.ts';
 import html from './index.html';
 import css from './design.txt';
+import pro from './pro.txt';
 import client from './client.txt';
 const counts=new Map();
 let windowEnd=0, total=0;
@@ -15,14 +16,14 @@ function withinBudget(req){
 export default {async fetch(req,env,ctx) {
   const path=new URL(req.url).pathname;
   const headers={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',
-    'content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-    'x-robots-tag':'noindex, nofollow'};
+    'content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' https://rpc.walletconnect.com https://rpc.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org https://pulse.walletconnect.org https://api.web3modal.com https://keys.walletconnect.com https://rpc.mainnet.chain.robinhood.com; img-src 'self' data:; frame-src https://verify.walletconnect.com https://verify.walletconnect.org; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+    'x-robots-tag':path==='/safety/'?'index, follow':'noindex, nofollow'};
   if(req.method==='POST'&&path==='/safety/count'){
     const deny=()=>new Response(null,{status:400,headers});
     if(!env?.COUNTS||req.headers.get('origin')!==new URL(req.url).origin||req.headers.get('content-type')!=='application/json'||Number(req.headers.get('content-length')||999)>100)return deny();
     const item=await req.json().catch(()=>null);
-    if(!item||Object.keys(item).length!==2||!['x','tg','discord','github','pons','reddit','direct'].includes(item.source)
-       ||!['visit','start','sample','ok','partial','error','second','baseline','pons','optin'].includes(item.event))return deny();
+    if(!item||Object.keys(item).length!==2||!['x','tg','discord','github','pons','reddit','dev','direct'].includes(item.source)
+       ||!['visit','start','sample','ok','partial','error','second','baseline','pons','optin','wallet','proof','trial','prepare','invoice','paid','pass','reopen','monitor'].includes(item.event))return deny();
     if(req.headers.get('dnt')==='1'||req.headers.get('sec-gpc')==='1')return deny();
     if(!withinBudget(req))return new Response(null,{status:429,headers});
     ctx.waitUntil(env.COUNTS.batch([
@@ -36,7 +37,7 @@ export default {async fetch(req,env,ctx) {
     return new Response(r.body,{status:r.status,headers:{...headers,'content-type':'application/json'}});
   }
   const pages=new Map([['/safety/',[html,'text/html']],['/sample-report/369',[html,'text/html']],
-    ['/safety/app.js',[client,'application/javascript']],['/safety/app.css',[css,'text/css']]]);
+    ['/safety/app.js',[client+'\n'+pro,'application/javascript']],['/safety/app.css',[css,'text/css']]]);
   const page=pages.get(path);
   if(!page||!['GET','HEAD'].includes(req.method))return new Response(null,{status:404,headers});
   return new Response(req.method==='HEAD'?null:page[0],{headers:{...headers,'content-type':page[1]+'; charset=utf-8'}});

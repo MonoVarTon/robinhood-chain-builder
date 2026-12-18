@@ -13,3 +13,18 @@
 #liquidity td:last-child{color:#b1fa85}#liquidity th:first-child{width:24%}
 #liquidity code{color:inherit;background:transparent}#liquidity details{background:transparent}
 #liquidity a{color:#9cebd6}
+[hidden]{display:none!important}nav,.tools,.line{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+nav button,.line button{width:auto;margin:0;font-size:14px;padding:10px 14px}
+#upgrade{display:block;margin:12px 0;font-weight:700}
+.commercial{padding:32px 0;border-top:1px solid #becac8;overflow-wrap:anywhere}
+.plans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:24px 0}
+.plans article,#account,#document{padding:22px;background:white;border:1px solid #c2cecf;border-radius:16px}
+.plans h3{font-size:28px;color:#005b64}.plans article:nth-child(3){background:#103a40;color:white}.plans article:nth-child(3) h3{color:#c8f49a}
+.line{border-top:1px solid #d4dedd;padding:12px 0}.line span{flex:1;min-width:140px}
+#feedback{font-weight:bold;color:#075761;white-space:pre-wrap}#feedback[data-error=yes]{color:#8b3028}
+#document pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.6 system-ui}
+#account,#document{scroll-margin-top:14px}#order:not(:empty),#checkout:not(:empty){background:#ecf6f2;padding:20px;border-radius:14px;margin:16px 0}
+#qr{max-width:100%}#source{width:auto;display:inline}
+@media(max-width:800px){header{flex-wrap:wrap;gap:10px}nav{gap:10px;font-size:13px}.plans{grid-template-columns:1fr 1fr}.plans article{padding:14px}.plans h3{font-size:23px}}
+@media(max-width:440px){.plans{grid-template-columns:1fr}#account,#document{padding:14px}.tools button{max-width:100%}}
+@media print{body{background:white}header,footer,main>*:not(#pricing),#pricing>*:not(#document),#document .tools{display:none!important}#document,#pricing{padding:0;border:none}main{width:100%}#document pre{font-size:11pt}}

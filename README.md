@@ -60,7 +60,7 @@ Always verify current network and payment configuration from the deployed applic
 
 ## 369 Aether on Robinhood Chain
 
-We built [369 Scan](https://scan.369aether.net/) and launched [369 Aether (369)](https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211). Anyone can check a contract and read the basic summary for free. The beta offers eligible wallets a 20% discount on an optional expanded report. Verification requires a signed challenge and a balance of at least 3,333,333 tokens both at the current check and 6,000 blocks earlier. Holding 369 never changes the findings.
+We built [369 Scan](https://scan.369aether.net/) and launched [369 Aether (369)](https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211). Basic scans are free. One signed wallet can claim one free PRO report. A single PRO report is $4.99, or $2.99 / $2.49 / $1.99 with at least 760,000 / 2,500,000 / 7,600,000 tokens respectively. Eligibility uses two balance checks 6,000 blocks apart. The $14.99 prepaid pass covers up to 100 reports in 30 days with no automatic renewal. Gas and a displayed unique payment adjustment apply. Check [live availability](https://scan.369aether.net/api/status) before purchasing. See [commercial architecture](docs/COMMERCIAL-ARCHITECTURE.md) and [Pons fee routing](cloudflare/safety/PONS-STATUS.md). Holding 369 never changes findings.
 
 ### Why does one address hold over 99% of this token?
 

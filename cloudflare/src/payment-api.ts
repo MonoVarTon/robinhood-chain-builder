@@ -1,4 +1,5 @@
-import { verifyDiscountProof } from './holder-entitlement.js';
+import {walletOf} from './commerce.js';
+import { verifiedTier } from './holder-entitlement.js';
 
 export type D1Statement = {
   bind(...values: unknown[]): D1Statement;
@@ -20,7 +21,7 @@ export type PaymentEnv = {
 const CHAIN_ID = 4663;
 const DEFAULT_RPC = 'https://rpc.mainnet.chain.robinhood.com';
 const DEFAULT_RECEIVER = '0x2A238308633acEcDd8e4A8a8A64B802247C45321';
-const PRODUCT = 'launch-gate-report';
+
 export type PaymentAsset = 'ETH' | 'USDG';
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const ASSETS: Record<PaymentAsset, { decimals: number; tokenContract?: string }> = {
@@ -63,29 +64,26 @@ function randomBelow(max: number): number { const buf = new Uint32Array(1); cryp
 function assetFromInput(value: unknown): PaymentAsset { if (value === undefined || value === null || value === '') return 'ETH'; if (value !== 'ETH' && value !== 'USDG') throw new Error('Unsupported payment asset.'); return value; }
 async function authorized(request: Request, tokenHash: string): Promise<boolean> { const header = request.headers.get('authorization') ?? ''; if (!header.startsWith('Bearer ') || header.length > 7 + 200) return false; return (await hashToken(header.slice(7))) === tokenHash; }
 
-export async function saveReport(env: PaymentEnv, scanId: string, report: { network: string; contract: string; snapshotBlock: string }, jsonReport: string, markdownReport: string, reportHash: string): Promise<void> { if (!env.PAYMENTS) return; if (jsonReport.length > 120000 || markdownReport.length > 120000) throw new Error('Report exceeds durable storage bound.'); await env.PAYMENTS.prepare('INSERT OR REPLACE INTO reports (scan_id, report_hash, network, contract, snapshot_block, json_report, markdown_report, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(scanId, reportHash, report.network, report.contract, report.snapshotBlock, jsonReport, markdownReport, new Date().toISOString()).run(); const staleCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(); await env.PAYMENTS.prepare('DELETE FROM reports WHERE created_at < ? AND scan_id NOT IN (SELECT scan_id FROM invoices)').bind(staleCutoff).run().catch(() => {}); }
+export async function saveReport(env: PaymentEnv, scanId: string, report: { network: string; contract: string; snapshotBlock: string }, jsonReport: string, markdownReport: string, reportHash: string): Promise<void> { if (!env.PAYMENTS) return; if (jsonReport.length > 120000 || markdownReport.length > 120000) throw new Error('Report exceeds durable storage bound.'); await env.PAYMENTS.prepare('INSERT INTO reports (scan_id, report_hash, network, contract, snapshot_block, json_report, markdown_report, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(scanId, reportHash, report.network, report.contract, report.snapshotBlock, jsonReport, markdownReport, new Date().toISOString()).run(); const staleCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(); await env.PAYMENTS.prepare('DELETE FROM reports WHERE created_at < ? AND scan_id NOT IN (SELECT scan_id FROM invoices) AND scan_id NOT IN (SELECT scan_id FROM commercial_scans WHERE grant_ref IS NOT NULL)').bind(staleCutoff).run().catch(() => {}); }
 
 export async function createInvoice(request: Request, env: PaymentEnv): Promise<Response> {
   const disabled = failClosed(env); if (disabled) return disabled;
   const idempotencyKey = request.headers.get('idempotency-key')?.trim(); if (!idempotencyKey || idempotencyKey.length < 16 || idempotencyKey.length > 200) return json({ error: 'A valid Idempotency-Key header is required.' }, 400);
-  const raw = await request.text(); if (raw.length > 4096) return json({ error: 'Request body is too large.' }, 413); const body = await (async () => { try { return JSON.parse(raw) as { scanId?: unknown; asset?: unknown; benefit?: unknown; holderProof?: unknown }; } catch { return null; } })(); if (!body || typeof body.scanId !== 'string' || !SCAN_ID.test(body.scanId)) return json({ error: 'A valid scanId is required.' }, 400);
+  const raw = await request.text(); if (raw.length > 4096) return json({ error: 'Request body is too large.' }, 413); const body = await (async () => { try { return JSON.parse(raw) as { scanId?: unknown; asset?: unknown; benefit?: unknown; holderProof?: unknown; expectedCents?: unknown; plan?:unknown }; } catch { return null; } })(); if (!body || typeof body.scanId !== 'string' || !SCAN_ID.test(body.scanId)) return json({ error: 'A valid scanId is required.' }, 400);
   let asset: PaymentAsset; try { asset = assetFromInput(body.asset); } catch { return json({ error: 'Supported assets are ETH and USDG.' }, 400); }
-  const benefit = body.benefit === undefined ? 'none' : body.benefit;
-  if (benefit !== 'none' && benefit !== 'holder_discount') return json({ error: 'Unsupported holder benefit. Benefits cannot be combined.' }, 400);
-  if (benefit === 'none' && body.holderProof !== undefined) return json({ error: 'A holder proof must be paired with exactly one supported benefit.' }, 400);
-  if (benefit === 'holder_discount' && typeof body.holderProof !== 'string') return json({ error: 'Verify wallet ownership and current 369 balance before applying the holder discount.' }, 403);
-  const idempotencyHash = await hashToken(idempotencyKey);
+  if(body.benefit!==undefined||body.holderProof!==undefined||!['single','month'].includes(String(body.plan))||typeof body.plan!=='string')return json({error:'Provide a single plan. Prices are server calculated.'},400);
+  const wallet=await walletOf(env,request);
+  if(!wallet)return json({error:'Verify wallet ownership before creating an invoice.'},403);
+  const monthly=body.plan==='month';
+  const PRODUCT=monthly?'pro-month':'pro-single';
+  const idempotencyHash=await hashToken(wallet+':'+idempotencyKey);
   const scanId = body.scanId;
   async function replay(): Promise<Response | undefined> {
     const existing = await env.PAYMENTS!.prepare('SELECT invoice_id, scan_id, product, chain_id, asset, token_contract, recipient, amount_wei, quoted_usd_cents, created_at, expires_at, status, tx_hash, confirmations, verification_reason, fulfillment_status, benefit_type, benefit_wallet FROM invoices WHERE idempotency_key_hash = ?').bind(idempotencyHash).first<any>();
     if (!existing) return undefined;
-    if (existing.scan_id !== scanId || existing.asset !== asset || (existing.benefit_type ?? 'none') !== benefit) return json({ error: 'Idempotency-Key is already bound to a different invoice payload.' }, 409);
+    if (existing.scan_id !== scanId || existing.asset !== asset || existing.benefit_wallet!==wallet || existing.product!==PRODUCT || existing.quoted_usd_cents!==body!.expectedCents) return json({ error: 'Idempotency-Key is already bound to a different invoice payload.' }, 409);
     const replayAssetConfig = ASSETS[existing.asset as PaymentAsset] ?? ASSETS.ETH;
-    // The ledger stores the final price. Reverse 80% only if rounding has a unique inverse.
-    // E.g. both 2902 and 2903 cents become 2322 cents, so omit the base in that case.
-    const finalCents = BigInt(existing.quoted_usd_cents);
-    const baseCents = existing.benefit_type !== 'holder_discount' ? Number(finalCents)
-      : finalCents % 4n === 2n ? undefined : Number((finalCents * 5n + 2n) / 4n);
+    const baseCents=monthly?1499:499;
     return json({
       invoiceId: existing.invoice_id,
       scanId: existing.scan_id,
@@ -101,7 +99,7 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
       quotedUsdCents: Number(existing.quoted_usd_cents),
       basePriceUsdCents: baseCents,
       benefit: existing.benefit_type ?? 'none',
-      discountPercent: (existing.benefit_type ?? 'none') === 'holder_discount' ? 20 : 0,
+      discountPercent: ({299:40,249:50,199:60} as Record<number,number>)[Number(existing.quoted_usd_cents)]??0,
       holderWallet: existing.benefit_wallet ?? undefined,
       createdAt: existing.created_at,
       expiresAt: existing.expires_at,
@@ -116,19 +114,31 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
   if (!HEX_ADDRESS.test(recipient) || /^0x0{40}$/.test(recipient)) {
     return json({ error: 'Invoice recipient is not configured correctly.' }, 503);
   }
-  const price = env.LAUNCH_GATE_PRICE_USD_CENTS ?? '2900';
-  if (!/^[1-9][0-9]*$/.test(price) || !Number.isSafeInteger(Number(price))) {
-    return json({ error: 'Report price is not configured correctly.' }, 503);
+  if((env.LAUNCH_GATE_PRICE_USD_CENTS??'499')!=='499')return json({error:'Commercial price configuration mismatch.'},503);
+  const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash FROM reports WHERE scan_id = ? AND EXISTS (SELECT 1 FROM commercial_scans c WHERE c.scan_id=reports.scan_id AND c.wallet=?)').bind(scanId,wallet).first<any>();
+  if(!report)return json({error:'Scan unavailable for this account.'},404);
+  const blocked=`EXISTS (SELECT 1 FROM commercial_scans c WHERE c.scan_id=? AND c.grant_ref IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM invoices i WHERE i.scan_id=? AND
+      (i.status IN ('confirmed','pending','awaiting_confirmations')
+        OR (i.status='created' AND COALESCE(julianday(i.expires_at)>julianday('now'),1))))`;
+  async function conflictIfReserved(){
+    const taken=await env.PAYMENTS!.prepare('SELECT 1 WHERE '+blocked).bind(scanId,scanId).first();
+    if(taken)return (await replay())??json({error:'Check account history. This report already has access or an outstanding invoice.'},409);
   }
-  let holderWallet: string | null = null;
-  if (benefit === 'holder_discount') {
-    try { holderWallet = (await verifyDiscountProof(env, body.holderProof as string))?.wallet ?? null; }
-    catch { return json({ error: 'Current 369 balance could not be verified on Robinhood Chain mainnet.' }, 502); }
-    if (!holderWallet) return json({ error: 'Holder proof expired or current balance is below 3,333,333 369. Verify the wallet again.' }, 403);
-  }
-  const report = await env.PAYMENTS!.prepare('SELECT scan_id, report_hash FROM reports WHERE scan_id = ?').bind(body.scanId).first<any>(); if (!report) return json({ error: 'Scan report was not found or has expired.' }, 404);
-  const configuredCents = BigInt(price);
-  const quotedCents = benefit === 'holder_discount' ? (configuredCents * 80n + 50n) / 100n : configuredCents;
+  const reserved=await conflictIfReserved();
+  if(reserved)return reserved;
+  let tier;
+  try{tier=monthly?null:await verifiedTier(env,wallet)}
+  catch{return json({error:'Cannot confirm the current price. Retry later.'},502)}
+  const configuredCents=monthly?1499n:499n;
+  const benefit=tier?.discountEligible?'holder_discount':'none';
+  const holderWallet=wallet;
+  const quotedCents=BigInt(tier?.discountedReportUsdCents??1499);
+  if(Number(quotedCents)!==body.expectedCents)return json({error:'Price changed. Sign in again and review the current amount.'},409);
+  if(monthly&&await env.PAYMENTS!.prepare(`SELECT 1 FROM invoices i LEFT JOIN commercial_terms t USING(invoice_id)
+    WHERE i.benefit_wallet=? AND i.product='pro-month' AND ((i.status='confirmed' AND julianday(t.started_at,'+30 days')>julianday('now'))
+    OR i.status='awaiting_confirmations' OR (i.status='created' AND julianday(i.expires_at)>julianday('now')))`).bind(wallet).first())
+    return (await replay())??json({error:'An active pass or pending pass invoice already exists. Check account history.'},409);
   const assetConfig = ASSETS[asset];
   let quote: { amountWei: string; priceUsd: number };
   if (asset === 'ETH') {
@@ -157,10 +167,16 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
       WHERE NOT EXISTS (
         SELECT 1 FROM invoices WHERE asset = ? AND amount_wei = ? AND expires_at > ?
       )
+      AND (? <> 'pro-month' OR NOT EXISTS (
+         SELECT 1 FROM invoices i LEFT JOIN commercial_terms t USING(invoice_id)
+          WHERE i.benefit_wallet=? AND i.product='pro-month' AND ((i.status='confirmed' AND julianday(t.started_at,'+30 days')>julianday('now'))
+          OR i.status='awaiting_confirmations' OR (i.status='created' AND julianday(i.expires_at)>julianday('now')))
+      ))
+      AND NOT (${blocked})
       ON CONFLICT(idempotency_key_hash) DO NOTHING`).bind(
         invoiceId, scanId, report.report_hash, idempotencyHash, accessHash, PRODUCT, CHAIN_ID,
         asset, assetConfig.tokenContract ?? null, recipient, amount, Number(quotedCents), createdAt,
-        expiresAt, createdAt, benefit, holderWallet, asset, amount, createdAt
+        expiresAt, createdAt, benefit, holderWallet, asset, amount, createdAt, PRODUCT, wallet, scanId, scanId
       ).run();
     if (!result.success || result.meta?.changes === undefined) {
       return json({ error: 'Invoice creation could not be confirmed.' }, 503);
@@ -170,12 +186,14 @@ export async function createInvoice(request: Request, env: PaymentEnv): Promise<
         invoiceId, scanId, product: PRODUCT, network: 'mainnet', chainId: CHAIN_ID,
         asset, tokenContract: assetConfig.tokenContract, tokenDecimals: assetConfig.decimals,
         recipient, amountWei: amount, amountUnits: amount, quotedUsdCents: Number(quotedCents),
-        basePriceUsdCents: Number(configuredCents), benefit, discountPercent: benefit === 'holder_discount' ? 20 : 0,
+        basePriceUsdCents: Number(configuredCents), benefit, discountPercent:tier?.discountPercent??0,
         holderWallet: holderWallet ?? undefined, quotePriceUsd: quote.priceUsd, createdAt, expiresAt, accessToken,
       }, 201);
     }
     const concurrent = await replay();
     if (concurrent) return concurrent;
+    const race=await conflictIfReserved();
+    if(race)return race;
   }
   return json({ error: 'Could not allocate a unique invoice amount. Try again.' }, 503);
 }
@@ -261,12 +279,14 @@ export async function verifyPayment(request: Request, env: PaymentEnv): Promise<
     if (token ? !same(invoice.token_contract, token) : invoice.token_contract != null) return conflict();
     const amount = BigInt(invoice.amount_wei);
     const recipientTopic = '0x' + '0'.repeat(24) + invoice.recipient.slice(2).toLowerCase();
+    const signed=invoice.product==='pro-single'||invoice.product==='pro-month';
+    if(signed&&(!HEX_ADDRESS.test(invoice.benefit_wallet)||!same(tx.from,invoice.benefit_wallet)))return json({status:'mismatch',reason:'Use the same wallet that requested the invoice.'},402);
     const valid = quantity(tx.value) && (token
       ? same(tx.to, token) && BigInt(tx.value) === 0n && Array.isArray(receipt.logs) &&
         receipt.logs.some((log: any) => same(log?.address, token) && (log.removed === undefined || log.removed === false)
           && same(log.transactionHash, hash) && same(log.blockHash, receipt.blockHash)
           && Array.isArray(log.topics) && log.topics.length === 3 && same(log.topics[0], TRANSFER_TOPIC)
-          && HEX_HASH.test(log.topics[1]) && same(log.topics[2], recipientTopic)
+          && HEX_HASH.test(log.topics[1]) && (!signed||same(log.topics[1],'0x'+'0'.repeat(24)+invoice.benefit_wallet.slice(2))) && same(log.topics[2], recipientTopic)
           && HEX_HASH.test(log.data) && BigInt(log.data) === amount)
       : same(tx.to, invoice.recipient) && BigInt(tx.value) === amount);
     // A typo must not consume another customer's transaction or lock this invoice.
