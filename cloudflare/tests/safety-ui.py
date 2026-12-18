@@ -61,15 +61,20 @@ with sync_playwright() as pw:
         page.click("#go")
         page.click("#save")
         expect(page.locator("#diff")).to_contain_text("No change")
+        assert not page.is_checked('#source')
+        page.check('#source')
         page.click("#monitor")
         mode="proxy"
         page.clock.fast_forward(301000)
         expect(page.locator("#diff")).to_contain_text("implementation")
         page.click("#monitor")
+        assert posts[-1].get('source') is True
+        page.uncheck('#source')
         network="mainnet"
         page.select_option("#network",network)
         page.click("#go")
         expect(page.locator("#diff")).to_contain_text("different")
+        assert 'source' not in posts[-1]
         page.click("#clear")
         expect(page.locator("#diff")).to_contain_text("No baseline")
         page.goto(origin+"/sample-report/369")

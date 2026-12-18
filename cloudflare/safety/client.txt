@@ -60,12 +60,21 @@ const amount=(n,d)=>{if(n==null)return 'Unknown';if(d==null||d>36)return n+' bas
 function displayControls(r){
   const c=r.controls;if(!c)return;
   const title=s=>$('facts').append(node('h3',s));
+  if(r.sources){
+    title('Source records · Sourcify');
+    const status={exact_match:'Exact runtime match',match:'Runtime match with differences allowed',different:'Runtime differs from this block','no-record':'No record for this address',unavailable:'Record could not be confirmed'};
+    for(const item of r.sources)fact(item.address,status[item.status]||'Unknown');
+    $('facts').append(node('p','We compare the runtime in the registry to this block. Registry matches do not establish safety or verify how a proxy uses its implementation.'));
+  }
   title('Control & upgrade evidence');
+  if(c.pending)fact('Pending owner · pendingOwner()',c.pending.address||(c.pending.status==='unknown'?'Unknown or unsupported':'Zero address'));
+  for(const role of c.roles||[])fact(role.name+' · reported members',role.count===null?'Unknown or unsupported':role.count+(role.count==='0'?'':role.first?' · first member also returned true from hasRole · '+role.first:' · first member unconfirmed'));
+  $('facts').append(node('p','Only the first enumerable member is cross-checked. Contracts can return misleading answers. A role label alone does not establish what its members can do.'));
   fact('Reported owner · owner()',c.owner.address||(c.owner.status==='unknown'?'Unknown or unsupported':'Zero address'));
   fact('Reported pause · paused()',c.paused===null?'Unknown or unsupported':c.paused?'Paused':'Not paused');
   for(const hop of c.path)fact('Target via '+hop.via,(hop.address||'Unresolved')+' · '+hop.kind+(hop.digest?' · SHA-256 '+hop.digest:''));
   fact('Possible selector patterns in the submitted code',c.observations.join(', ')||'None matched by this limited check');
-  $('facts').append(node('p','Patterns do not prove that a function is callable. Owner and pause values are self-reported. Target storage is shown up to two hops and may differ from the actual execution path. Roles, custom restrictions and taxes remain unverified.'));
+  $('facts').append(node('p','Patterns do not prove that a function is callable. Owner and pause values are self-reported. Target storage is shown up to two hops and may differ from the actual execution path. Custom permissions, restrictions and taxes remain unverified.'));
   title('Token observations');
   fact('Reported supply · totalSupply()',amount(c.supply,c.decimals));
   fact('Reported decimals',c.decimals??'Unknown');
@@ -80,7 +89,9 @@ function displayControls(r){
 function stop(){clearInterval(timer);watching=false;$('monitor').textContent='Start monitoring'}
 function values(r){
  const c=r.controls;
- return {type:r.kind,code:r.digest,delegation:r.target,implementation:r.checks[0]?.address||r.checks[0]?.status,admin:r.checks[1]?.address||r.checks[1]?.status,beacon:r.checks[2]?.address||r.checks[2]?.status,owner:c?.owner.address||c?.owner.status,paused:c?.paused,supply:c?.supply,decimals:c?.decimals,position:c?.pool?.position.address,target:c?.path.some(h=>h.kind==='unknown')?'unknown':JSON.stringify(c?.path||[])};
+ const roles={};
+ for(const role of c?.roles||[]){roles[role.name+' count']=role.count;roles[role.name+' first']=role.count==='0'?'none':role.first}
+ return {...roles,pending:c?.pending?.address||c?.pending?.status,type:r.kind,code:r.digest,delegation:r.target,implementation:r.checks[0]?.address||r.checks[0]?.status,admin:r.checks[1]?.address||r.checks[1]?.status,beacon:r.checks[2]?.address||r.checks[2]?.status,owner:c?.owner.address||c?.owner.status,paused:c?.paused,supply:c?.supply,decimals:c?.decimals,position:c?.pool?.position.address,target:c?.path.some(h=>h.kind==='unknown')?'unknown':JSON.stringify(c?.path||[])};
 }
 function valid(b){return b&&typeof b.block==='string'&&/^[0-9]{1,32}$/.test(b.block)&&/^0x[a-f0-9]{64}$/i.test(b.hash)&&b.fields&&typeof b.fields==='object'&&!Array.isArray(b.fields)&&Object.values(b.fields).every(v=>v===null||['string','number','boolean'].includes(typeof v))}
 function compare(){
@@ -115,7 +126,7 @@ if(location.pathname==='/sample-report/369'){
   $('address').value=sample.address;
   render(sample,true);
 }
-$('scan').addEventListener('input',()=>{stop();current=null;$('watch').hidden=true;$('out').hidden=true;$('notice').textContent=''});
+$('scan').addEventListener('input',event=>{stop();if(event.target===$('source'))return;current=null;$('watch').hidden=true;$('out').hidden=true;$('notice').textContent=''});
 $('scan').addEventListener('submit',async event=>{
   event.preventDefault();
   if($('go').disabled)return;
@@ -129,7 +140,7 @@ $('scan').addEventListener('submit',async event=>{
   const controls=Array.from(event.currentTarget.elements);
   controls.forEach(c=>c.disabled=true);$('notice').textContent='Checking network, code and block…';
   try{
-    const response=await fetch('/safety/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address,network}),signal:AbortSignal.timeout(23000)});
+    const response=await fetch('/safety/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify($('source').checked?{address,network,source:true}:{address,network}),signal:AbortSignal.timeout(23000)});
     const result=await response.json();
     if(!response.ok){stop();$('watch').hidden=false;$('diff').textContent='Scan unavailable. You can delete your saved baseline.';count('error');$('notice').textContent=result.error||'Scan failed. Retry.';return}
     if(result.network!==network||result.address!==address)throw Error();

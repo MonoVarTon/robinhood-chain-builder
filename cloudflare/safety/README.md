@@ -24,3 +24,13 @@ The reader matches the 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-770
 The reader checks up to two targets. A separate target's own storage does not necessarily represent delegatecall execution. Read-only calls report the contract's responses. Simple byte patterns can be coincidental. No roles, source verification, sellability or liquidity guarantees are inferred. The position lookup on our own token is for the specific historical position only.
 
 Counting requires opt-in and accepts predefined categories only. These are event counts, not unique visitors or purchases. A referral code does not verify a visitor's identity. Monitoring uses browser timers and does not operate when the page is closed.
+
+## 2026-12-18 · Reader rules 3
+
+The optional Sourcify check shares the chain and public address (including up to two resolved runtime targets) with the registry. It runs on manual and monitoring scans only when selected. The reader compares the SHA-256 digest of registry on-chain bytes against the pinned RPC runtime. It preserves the registry distinction between exact and partial matches. A missing record, mismatch, malformed response or service failure never proves safety. There is no local recompilation.
+
+For enumerable access controls the report shows the count and checks the first reported member with hasRole. The admin identifier is zero. Minter and pauser identifiers come from the contract's own getters. Unsupported reads remain unknown. This is a bounded sample. It cannot establish who can actually mint, upgrade or restrict transfers. A pending owner may never assume control.
+
+Changing source consent stops monitoring and preserves the report. Save a fresh baseline when switching from rules 2 to 3. Source status is excluded from change alerts because the registry can change independently. The scan address, role counts and member addresses are never sent to the aggregate counter.
+
+Release checks cover the browser opt-in, malformed and oversized registry responses, network mismatches, and unconfirmed members. A UI regression where toggling consent hid the previous report was fixed. The existing paid service is outside this release.

@@ -46,6 +46,23 @@ export async function inspectControls(address:string,block:string,rpc:Rpc,main:b
     own?word(address,'70a08231'+pool.slice(2).padStart(64,'0')):null,
     own?word(positionManager,'6352211e'+(4440523).toString(16).padStart(64,'0')):null
   ]);
+  const zeros='0'.repeat(64);
+  const [pending,minter,pauser]=await Promise.all(['e30c3978','d5391393','e63ab1e9'].map(s=>word(address,s)));
+  async function role(name:string,key:string|null){
+    const unknown={name,count:null,first:null};
+    if(!key)return unknown;
+    const id=key.slice(2);
+    const size=await word(address,'ca15c873'+id);
+    if(!size)return unknown;
+    const count=BigInt(size).toString();
+    if(count==='0')return {name,count,first:null};
+    const member=await word(address,'9010d07c'+id+zeros);
+    const first=decodeSlot(member).address;
+    if(!member||!first)return {name,count,first:null};
+    const confirmed=await word(address,'91d14854'+id+member.slice(2));
+    return {name,count,first:confirmed&&BigInt(confirmed)===1n?first:null};
+  }
+  const roles=await Promise.all([role('Default admin','0x'+zeros),role('Minter',minter),role('Pauser',pauser)]);
   const seen=new Set([address.toLowerCase()]);
   const path:{via:string,address:string|null,kind:string,digest?:string|null}[]=[];
   let next=checks[0]?.address;
@@ -74,7 +91,7 @@ export async function inspectControls(address:string,block:string,rpc:Rpc,main:b
   }
   const observations=Object.entries({mint:'40c10f19',pause:'8456cb59',unpause:'3f4ba83a',blacklist:'f9f92be4',transferOwnership:'f2fde38b'})
     .filter(([,hex])=>code.toLowerCase().includes('63'+hex)).map(([name])=>name);
-  return {owner:decodeSlot(owner),supply:supply?BigInt(supply).toString():null,
+  return {roles,pending:decodeSlot(pending),owner:decodeSlot(owner),supply:supply?BigInt(supply).toString():null,
     decimals:decimals&&BigInt(decimals)<=255n?Number(BigInt(decimals)):null,
     paused:paused&&BigInt(paused)<=1n?Boolean(BigInt(paused)):null,path,observations,
     pool:own?{address:pool,balance:balance?BigInt(balance).toString():null,position:decodeSlot(position)}:null};
@@ -96,7 +113,31 @@ export async function snapshot(address:string, network:keyof typeof networks, rp
   const controls=type.kind==='runtime'?await inspectControls(address,block,rpc,network==='mainnet',checks,code):null;
   const after=await readBlock();
   if(before.hash!==after.hash||before.time!==after.time)throw Error('snapshot changed');
-  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks,controls,rules:2};
+  return {...type,...before,address,network,explorer,chainId:Number(BigInt(chain)),block:String(BigInt(block)),digest,checks,controls,rules:3};
+}
+// Only a matching record for this chain, address and pinned runtime can yield a match.
+export async function sourceStatus(chain:number,address:string,digest:string){
+  try{
+    const url='https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=runtimeBytecode.onchainBytecode';
+    const res=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(2600)});
+    if((res.status!==200&&res.status!==404)||!res.body)return 'unavailable';
+    const reader=res.body.getReader();
+    let raw='';
+    const decoder=new TextDecoder();
+    for(;;){
+      const part=await reader.read();
+      if(part.done)break;
+      raw+=decoder.decode(part.value,{stream:true});
+      if(raw.length>180000){void reader.cancel();return 'unavailable'}
+    }
+    const info=JSON.parse(raw+decoder.decode());
+    if(String(info.chainId)!==String(chain)||info.address?.toLowerCase()!==address.toLowerCase())return 'unavailable';
+    if(res.status===404)return info.match===null?'no-record':'unavailable';
+    if(!['exact_match','match'].includes(info.runtimeMatch))return 'unavailable';
+    const bytes=info.runtimeBytecode?.onchainBytecode;
+    if(typeof bytes!=='string'||!/^0x(?:[a-f0-9]{2})+$/i.test(bytes))return 'unavailable';
+    return await codeHash(bytes)===digest?info.runtimeMatch:'different';
+  }catch{return 'unavailable'}
 }
 const recent=new Map<string,number[]>();
 export async function handleScan(req:Request) {
@@ -135,6 +176,12 @@ export async function handleScan(req:Request) {
     if(data.error||data.id!==1||data.jsonrpc!=='2.0')throw Error('invalid response');
     return data.result;
   };
-  try{return Response.json(await snapshot(address,net,rpc))}
+  try{
+    const report=await snapshot(address,net,rpc);
+    if(input.source!==true||!report.controls||!report.digest)return Response.json(report);
+    const entries=[{address,digest:report.digest},...report.controls.path.filter(h=>h.kind==='runtime'&&h.digest&&h.address)];
+    const sources=await Promise.all(entries.map(async h=>({address:h.address,status:await sourceStatus(report.chainId,h.address!,h.digest!)})));
+    return Response.json({...report,sources});
+  }
   catch{return fail('Snapshot unavailable. The network, block or code could not be verified. Check the network and retry.',502)}
 }
