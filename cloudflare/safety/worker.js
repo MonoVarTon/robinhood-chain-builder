@@ -36,7 +36,9 @@ export default {async fetch(req,env,ctx) {
     const r=await handleScan(req);
     return new Response(r.body,{status:r.status,headers:{...headers,'content-type':'application/json'}});
   }
-  const pages=new Map([['/safety/',[html,'text/html']],['/sample-report/369',[html,'text/html']],
+  // Never send visitors to an expired Discord invite.
+  const displayHtml=Date.now()<Date.parse('2027-01-16T15:00:00Z')?html:html.replace('https://discord.gg/tFbqsHgPJ','https://t.me/rugbeaverai').replace('Discord ↗<span>Ask in scan-help','Discord ↗<span>Request an invite via Telegram');
+  const pages=new Map([['/safety/',[displayHtml,'text/html']],['/sample-report/369',[displayHtml,'text/html']],
     ['/safety/app.js',[client+'\n'+pro,'application/javascript']],['/safety/app.css',[css,'text/css']]]);
   const page=pages.get(path);
   if(!page||!['GET','HEAD'].includes(req.method))return new Response(null,{status:404,headers});

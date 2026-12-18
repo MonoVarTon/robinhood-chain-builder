@@ -38,3 +38,12 @@ nav button,.line button{width:auto;margin:0;font-size:14px;padding:10px 14px}
 .tiers{border-collapse:collapse;width:100%;text-align:left;font-size:clamp(13px,2vw,17px);margin-top:14px}
 .tiers td,.tiers th{border-bottom:1px solid #b7ceca;padding:10px 4px}.tiers th{color:#005b64}
 body:has(#pair[open]){overflow:hidden}
+
+header nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+#community{margin:36px auto;padding:28px 0 14px;border-top:1px solid #b7ceca;scroll-margin-top:18px}
+#community h2{margin:10px 0;font-size:clamp(27px,4vw,44px);line-height:1.12;letter-spacing:-.04em}
+.places{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin:22px 0}
+.places a{border:1px solid #b7ceca;border-radius:14px;background:white;padding:16px;font-size:19px;font-weight:700;text-decoration:none}
+.places span{display:block;color:#334c51;font-size:14px;font-weight:400;margin-top:5px}
+.places a:hover,.places a:focus-visible{background:#e4f5ef;border-color:#005b64;text-decoration:underline}
+@media(max-width:520px){header nav{width:100%;font-size:13px;gap:10px 14px}.places{grid-template-columns:1fr 1fr}.places a{padding:12px;font-size:16px}}
