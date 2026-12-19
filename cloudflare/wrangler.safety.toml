@@ -1,0 +1,15 @@
+# Dedicated reader for existing /safety/* and sample-report routes.
+# Route ownership is managed in Cloudflare. This worker never binds the payment ledger.
+name = "369-scan-safety"
+main = "safety/worker.js"
+compatibility_date = "2026-12-01"
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html","**/*.txt"]
+fallthrough = true
+
+[[d1_databases]]
+binding = "COUNTS"
+database_name = "scan369-counts"
+database_id = "8763b889-ff4b-478b-b37f-0e4adda2d76f"

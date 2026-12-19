@@ -29,10 +29,10 @@ async function proceed(){
  if(!pendingPlan)return;
  if(!current?.hash||current.kind!=='runtime'){
   $('planScan').textContent=plans[plan]+' · Enter a contract with live code and run a free scan first.';
-  show('scan');$('address').focus({preventScroll:true});return;
+  msg('Run a free scan to continue.');show('scan');$('address').focus({preventScroll:true});return;
  }
  $('planScan').hidden=true;
- if(!session){show('account');$('injected').focus({preventScroll:true});return}
+ if(!session){msg('Connect a wallet and sign in to continue. No payment yet.');show('account');$('injected').focus({preventScroll:true});return}
  await prepareReport();
 }
 for(const b of document.querySelectorAll('[data-plan]'))action(b,async()=>{
@@ -41,11 +41,13 @@ for(const b of document.querySelectorAll('[data-plan]'))action(b,async()=>{
  await proceed();
 });
 $('scan').addEventListener('scanready',()=>{if(pendingPlan&&!busy)$('prepare').click()});
+let detachWallet;
 function logout(keepPlan=false){
+ detachWallet?.();detachWallet=null;
  resetSnapshot();if(!keepPlan)choosePlan('');
   epoch++;session=null;account=null;report=null;
   for(const id of ['order','checkout','content','history','payments','watches','benefits'])clean(id);
-  for(const id of ['qr','logout','reload','library','document'])$(id).hidden=true;
+  for(const id of ['qr','logout','reload','recheck','library','document'])$(id).hidden=true;
   $('identity').textContent='Connect to check your tier';$('connect').textContent='Connect wallet';msg('Signed out.');
 }
 function action(btn,fn){
@@ -53,7 +55,7 @@ function action(btn,fn){
    if(busy)return;
    busy=true;btn.disabled=true;msg('Working…');
    try{await fn()}catch(e){msg(e.code===4001?'Cancelled in wallet.':String(e.message||'Request failed.').slice(0,260),true);show('feedback')}
-   finally{busy=false;btn.disabled=false}
+   finally{busy=false;btn.disabled=false;if($('feedback').textContent==='Working…')msg('')}
  };
 }
 function button(parent,label,fn){const b=node('button',label);b.type='button';parent.append(b);action(b,fn);return b}
@@ -64,7 +66,7 @@ async function call(path,body,token=session?.proofToken,method=body?'POST':'GET'
  const r=await fetch(path,{method,headers,body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(55000)});
  const data=await r.json().catch(()=>null);
  ensure(version===epoch,'Account changed. Sign in again.');
- if(r.status===401)logout();
+ if(r.status===401){logout();throw Error('Session expired. Sign in again to recover your reports.');}
  ensure(data&&r.ok,data?.error||data?.reason||'Service unavailable. Check your history before retrying.');
  return data;
 }
@@ -73,7 +75,7 @@ const dialog=$('pair');
 let generation=0,linked=null,expiryTimer;
 function clearPair(){
  generation++;linked=null;clearTimeout(expiryTimer);
- $('qr').hidden=true;$('qr').removeAttribute('src');
+ $('qr').hidden=true;$('qr').removeAttribute('src');$('another').hidden=true;
 }
 dialog.addEventListener('close',clearPair);
 $('pairclose').onclick=()=>dialog.close();
@@ -85,15 +87,16 @@ function pairError(){
 async function pair(){
  if(busy)return;
  clearPair();const version=generation;
- const signed=session&&Date.parse(session.proofExpiresAt)>Date.now();
+ const signed=!!session&&Date.parse(session.proofExpiresAt)>Date.now();
  $('pairtitle').textContent=signed?'Your wallet':'Connect wallet';
  $('pairmsg').textContent=signed?session.wallet+' · '+price(session.benefits.discountedReportUsdCents)+' per report':'';
  $('waiting').hidden=false;$('retry').hidden=$('continue').hidden=true;
  $('qrbox').hidden=$('pairhelp').hidden=$('browser').hidden=!!signed;
  $('profile').hidden=!signed;
+ $('another').hidden=!signed;
  if(!dialog.open)dialog.showModal();
  if(signed)return;
- if(session)logout();
+ if(session)logout(true);
  const valid=()=>dialog.open&&generation===version;
  expiryTimer=setTimeout(()=>{if(valid())pairError()},120000);
  try{
@@ -113,9 +116,25 @@ async function pair(){
  if(!wc.session)await wc.connect();
  if(!valid()||!wc.session)return;
  clearTimeout(expiryTimer);linked=wc;$('qr').removeAttribute('src');$('qrbox').hidden=true;
+ $('another').hidden=false;$('pairhelp').hidden=true;
  $('pairmsg').textContent='Wallet paired. Review the message in your wallet to sign in.';$('continue').hidden=false;
  }catch{if(valid())pairError()}
 }
+$('another').onclick=async()=>{
+ if(busy)return;
+ const old=linked||provider;
+ const mark=generation;
+ $('another').disabled=true;$('continue').hidden=true;$('profile').hidden=true;
+ try{
+  if(old?.session)await old.disconnect();
+  if(generation!==mark||!dialog.open)return;
+  if(session)logout(true);
+  provider=null;
+  void pair();
+ }catch{
+  if(generation===mark)pairError();
+ }finally{$('another').disabled=false}
+};
 async function login(selected){
  logout(true);msg('Choose an account, then review the sign-in message.');
  const v=epoch;
@@ -124,17 +143,26 @@ async function login(selected){
  const [id]=await p.request({method:'eth_requestAccounts'});
  $('qr').hidden=true;ensure(addressRe.test(id),'Select a wallet.');count('wallet');
  const wallet=id.toLowerCase();
+ const changed=()=>{if(v===epoch)logout()};
+ detachWallet=()=>{p.removeListener?.('accountsChanged',changed);p.removeListener?.('disconnect',changed)};
+ try{
+ p.on?.('accountsChanged',changed);p.on?.('disconnect',changed);
  const challenge=await call('/api/holder/challenge',{wallet});
  ensure(challenge.wallet===wallet&&challenge.message.includes('Origin: '+location.origin+'\n')&&challenge.message.includes('Wallet: '+wallet+'\n')&&challenge.chainId===4663,'Sign-in details did not match this site.');
  const data='0x'+Array.from(new TextEncoder().encode(challenge.message),n=>n.toString(16).padStart(2,'0')).join('');
+ ensure(v===epoch,'Wallet changed. Sign in again.');
  const signature=await p.request({method:'personal_sign',params:[data,id]});
  const proof=await call('/api/holder/verify',{challengeId:challenge.challengeId,signature});
+ const [current]=await p.request({method:'eth_accounts'});
+ ensure(v===epoch&&current?.toLowerCase()===wallet,'Wallet changed. Sign in again.');
  ensure(v===epoch&&proof.verified&&proof.wallet===wallet&&proof.proofToken,'Could not verify this account.');
  session=proof;provider=p;count('proof');
- const changed=()=>{if(v===epoch)logout()};
- p.on?.('accountsChanged',changed);p.on?.('disconnect',changed);
+ }catch(error){if(v===epoch)logout(true);throw error}
+ const proof=session;
+
  $('identity').textContent=wallet;$('connect').textContent=wallet.slice(0,6)+'…'+wallet.slice(-4);
- $('logout').hidden=$('reload').hidden=false;
+ $('logout').hidden=$('reload').hidden=$('recheck').hidden=false;
+ session.checkedAt=new Date().toLocaleTimeString();
  setTimeout(()=>{if(v===epoch){logout();msg('Session expired. Sign in again to view your saved reports.')}},Math.min(300000,Math.max(0,Date.parse(proof.proofExpiresAt)-Date.now())));
  await refresh();
  if(pendingPlan)await proceed();
@@ -145,7 +173,17 @@ function showReport(r){
 }
 async function unlock(scanId,kind){
  const result=await call('/api/commerce/unlock',{scanId,use:kind==='trial'?'trial':kind==='pass'?'month':undefined});
- count(kind||'reopen');await refresh();showReport(result);
+ const owner=epoch;
+ ensure(session&&result.scanId===scanId,'Check your signed account before opening the report.');
+ count(kind||'reopen');showReport(result);
+ try{
+  await refresh();
+  if(epoch===owner&&report===result)msg('Report unlocked. Keep a private copy.');
+ }catch{
+  if(epoch===owner&&report===result){
+   msg('Report unlocked. Account sync delayed. Refresh account to retry. No additional payment needed.',true);
+  }
+ }
 }
 function file(ext){
  if(!report)return;
@@ -167,10 +205,10 @@ async function refresh(page=0){
  ensure(a.wallet===session.wallet,'Sign in again.');account=a;enabled=status.payments==='enabled-with-manual-refund-review';
  const b=session.benefits;
  const missing=Math.max(0,760000-Math.floor(Number(String(session.balance).replaceAll(',',''))));
- $('benefits').textContent=session.balance+' 369 · '+b.tier+' · '+price(b.discountedReportUsdCents)+' per report. '+(missing?'About '+missing.toLocaleString('en-US')+' more tokens to reach the first threshold. ':'')+(b.historyAvailable===false?'Historical balance unavailable. Discount unconfirmed. ':'')+(a.trialAvailable?'One free PRO report available. ':'Trial used. ')+(a.subscriptionUntil?'Pass through '+a.subscriptionUntil+' · '+a.subscriptionRemaining+' reports left. ':'');
+ $('benefits').textContent='At sign-in ('+session.checkedAt+') · '+session.balance+' 369 · '+b.tier+' · '+price(b.discountedReportUsdCents)+' per report. '+(missing?'About '+missing.toLocaleString('en-US')+' more tokens to reach the first threshold. ':'')+(b.historyAvailable===false?'Historical balance unavailable. Discount unconfirmed. ':'')+(a.trialAvailable?'One free PRO report available. ':'Trial used. ')+(a.subscriptionUntil?'Pass through '+a.subscriptionUntil+' · '+a.subscriptionRemaining+' reports left. ':'');
  clean('history');clean('payments');clean('watches');$('library').hidden=false;
  for(const r of a.reports){
-  const box=row('history',r.network+' · '+r.contract+' · '+r.createdAt+' · '+(r.access||'Prepared'));
+  const box=row('history',r.network+' · '+r.contract+' · Block '+(r.snapshotBlock||'unknown')+' · '+r.createdAt+' · '+(r.access||'Prepared'));
   button(box,r.access?'Read':'Review',()=>r.access?unlock(r.scanId):offer(r));
   if(r.monitorUntil&&Date.parse(r.monitorUntil)>Date.now()){
    const input=node('input','');input.value=r.contract;input.setAttribute('aria-label','Monitor address on '+r.network);box.append(input);
@@ -254,7 +292,12 @@ async function invoice(r,asset,plan,expectedCents){
  ensure(['USDG','ETH'].includes(asset),'Select a payment currency.');
  const stamp=revision,key=crypto.randomUUID();
  ensure(session&&Date.parse(session.proofExpiresAt)>Date.now(),'Sign in again.');
- const i=await call('/api/invoices',{scanId:r.scanId,asset,plan,expectedCents},session.proofToken,'POST',{'Idempotency-Key':key});
+ let i;
+ try{i=await call('/api/invoices',{scanId:r.scanId,asset,plan,expectedCents},session.proofToken,'POST',{'Idempotency-Key':key})}
+ catch(e){
+  if(/price changed|tier changed|amount changed/i.test(e.message))throw Error('Price changed. Choose Recheck 369, sign in again and review the new quote.');
+  throw e;
+ }
  ensure(stamp===revision,'Selection changed. Review purchases before retrying.');
  ensure(i.chainId===4663&&i.asset===asset&&i.scanId===r.scanId&&i.quotedUsdCents===expectedCents&&i.product==='pro-'+plan&&i.accessToken&&i.recipient.toLowerCase()===merchant&&/^[1-9]\d{0,30}$/.test(i.amountWei),'Invoice details changed. Review account history.');
  const units=BigInt(i.amountWei),token=asset==='USDG';
@@ -262,9 +305,10 @@ async function invoice(r,asset,plan,expectedCents){
  else ensure(asset==='ETH'&&i.quotePriceUsd>=50&&i.quotePriceUsd<=1000000&&Math.abs(Number(units)*i.quotePriceUsd/1e18-expectedCents/100)<0.001,'Unexpected ETH amount.');
  count('invoice');clean('order');
  const box=$('order'),identity=session.wallet;
- box.append(node('h3','Review '+i.product+' · '+price(i.quotedUsdCents)),node('p',r.contract+' · '+r.network),node('p','Send exactly '+amount(i.amountWei,token?6:18)+' '+asset+' on Robinhood Chain (4663) to '+merchant+'. Expires '+i.expiresAt+'. Gas extra.'),node('p','From '+identity+' · '+i.invoiceId));
+ box.append(node('h3','Review '+i.product+' · '+price(i.quotedUsdCents)),node('p',r.contract+' · '+r.network+' · Block '+(r.snapshotBlock||'unknown')),node('p','Send exactly '+amount(i.amountWei,token?6:18)+' '+asset+' on Robinhood Chain (4663) to '+merchant+'. Expires '+i.expiresAt+'. Gas extra.'),node('p','From '+identity+' · '+i.invoiceId));
  const hash=verifyBox(i);
- const pay=button(box,'Confirm transfer in wallet',async()=>{
+ async function checkPayable(){
+  ensure(!savedHash(i.invoiceId)&&!hash.value.trim(),'Check the original transaction before paying.');
   const wallet=provider;
   ensure(session?.wallet===identity&&Date.parse(session.proofExpiresAt)>Date.now(),'Sign in again and review your purchases.');
   const first=await wallet.request({method:'eth_chainId'});
@@ -275,10 +319,25 @@ async function invoice(r,asset,plan,expectedCents){
   ensure(BigInt(await wallet.request({method:'eth_chainId'}))===4663n&&ids[0]?.toLowerCase()===identity&&session?.wallet===identity,'Check your wallet address and network.');
   ensure(status.payments==='enabled-with-manual-refund-review'&&state.status==='created'&&!state.tx_hash&&!state.quoteExpired&&state.amount_wei===i.amountWei&&state.recipient===merchant&&Date.parse(i.expiresAt)>Date.now()+60000,'Quote unavailable. Check account history.');
   ensure(stamp===revision&&Date.parse(session.proofExpiresAt)>Date.now(),'Selection changed. Review purchases before retrying.');
+  ensure(!savedHash(i.invoiceId)&&!hash.value.trim(),'Check the original transaction before paying.');
+  return wallet;
+ }
+ const pay=button(box,'Confirm transfer in wallet',async()=>{
+  const wallet=await checkPayable();
   const tx=token?{from:identity,to:usdg,value:'0x0',data:'0xa9059cbb'+merchant.slice(2).padStart(64,'0')+units.toString(16).padStart(64,'0')}:{from:identity,to:merchant,value:'0x'+units.toString(16)};
-  pay.remove();
+  pay.hidden=true;
   msg('Check amount, asset and network in your wallet. If interrupted, recover under Purchases.');
-  const txHash=await wallet.request({method:'eth_sendTransaction',params:[tx]});
+  let txHash;
+  try{
+   txHash=await wallet.request({method:'eth_sendTransaction',params:[tx]});
+  }catch(error){
+   // Only a definite user refusal permits another explicit attempt on this invoice.
+   if(error?.code!==4001)throw Error('Transfer status unknown. Check wallet history and verify the original hash. Do not pay again.');
+   await checkPayable();
+   pay.hidden=false;
+   msg('Cancelled in wallet. Review the same invoice and confirm again when ready.');
+   return;
+  }
   ensure(hashRe.test(txHash),'Check wallet history for the hash. Do not pay twice.');
   hash.value=txHash;try{localStorage.setItem('369.tx.'+i.invoiceId,txHash)}catch{}
   await verify(i,txHash,false);
@@ -302,6 +361,16 @@ action($('continue'),()=>{const p=linked;dialog.close();ensure(p,'Pair again.');
 action($('browser'),()=>{dialog.close();return login()});
 $('logout').onclick=()=>{const p=provider;logout();provider=null;if(p?.session)p.disconnect?.().catch(()=>{})};
 $('holderLink').onclick=()=>count('pons');action($('reload'),refresh);
+action($('recheck'),()=>login(provider));
+function revealRecovery(){
+ if(location.hash==='#recovery'){
+  $('recovery').open=true;
+  $('recovery').querySelector('summary').focus();
+ }
+}
+window.addEventListener('hashchange',revealRecovery);
+document.querySelector('a[href="#recovery"]').addEventListener('click',()=>{$('recovery').open=true});
+revealRecovery();
 action($('prepare'),()=>pendingPlan?proceed():prepareReport());
 async function prepareReport(){
  ensure(session,'First connect a wallet and sign the login message.');

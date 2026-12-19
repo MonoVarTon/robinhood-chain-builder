@@ -15,9 +15,9 @@ function withinBudget(req){
 }
 export default {async fetch(req,env,ctx) {
   const path=new URL(req.url).pathname;
-  const headers={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',
+  const headers={'strict-transport-security':'max-age=86400','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',
     'content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' https://rpc.walletconnect.com https://rpc.walletconnect.org https://relay.walletconnect.com https://relay.walletconnect.org wss://relay.walletconnect.com wss://relay.walletconnect.org https://pulse.walletconnect.org https://api.web3modal.com https://keys.walletconnect.com https://rpc.mainnet.chain.robinhood.com; img-src 'self' data:; frame-src https://verify.walletconnect.com https://verify.walletconnect.org; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-    'x-robots-tag':path==='/safety/'?'index, follow':'noindex, nofollow'};
+    'x-robots-tag':['/safety/','/sample-report/369'].includes(path)?'index, follow':'noindex, nofollow'};
   if(req.method==='POST'&&path==='/safety/count'){
     const deny=()=>new Response(null,{status:400,headers});
     if(!env?.COUNTS||req.headers.get('origin')!==new URL(req.url).origin||req.headers.get('content-type')!=='application/json'||Number(req.headers.get('content-length')||999)>100)return deny();
@@ -38,7 +38,9 @@ export default {async fetch(req,env,ctx) {
   }
   // Never send visitors to an expired Discord invite.
   const displayHtml=Date.now()<Date.parse('2027-01-16T15:00:00Z')?html:html.replace('https://discord.gg/tFbqsHgPJ','https://t.me/rugbeaverai').replace('Discord ↗<span>Ask in scan-help','Discord ↗<span>Request an invite via Telegram');
-  const pages=new Map([['/safety/',[displayHtml,'text/html']],['/sample-report/369',[displayHtml,'text/html']],
+  const sampleHtml=displayHtml.replace('<title>369 Scan · Robinhood Chain address check</title>','<title>369 Aether sample report · Robinhood Chain | 369 Scan</title>')
+    .replace(/<meta name="description"[^>]*>/,'<meta name="description" content="Explore a historical 369 Aether contract snapshot, proxy slots and liquidity estimates on Robinhood Chain. Compare with a fresh scan.">');
+  const pages=new Map([['/safety/',[displayHtml,'text/html']],['/sample-report/369',[sampleHtml,'text/html']],
     ['/safety/app.js',[client+'\n'+pro,'application/javascript']],['/safety/app.css',[css,'text/css']]]);
   const page=pages.get(path);
   if(!page||!['GET','HEAD'].includes(req.method))return new Response(null,{status:404,headers});

@@ -3,7 +3,7 @@ import {walletOf,monitorGrants} from './commerce.js';
 import {networks,classify,decodeSlot} from './safety.js';
 
 type Network=keyof typeof networks;
-type Job={id:string;network:Network;contract:string;baseline:string|null;changes:string;due:number};
+type Job={wallet:string;id:string;network:Network;contract:string;baseline:string|null;changes:string;due:number};
 const send=(body:unknown,status=200)=>Response.json(body,{status,headers:{'cache-control':'private, no-store'}});
 const fail=(error:string,status:number)=>send({error},status);
 async function rows<T>(query:D1Statement){
@@ -57,8 +57,11 @@ const slots={
   beacon:'0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50'
 };
 type State={block:string;hash:string;fields:Record<string,string>};
-async function observe(job:Job):Promise<State>{
-  const [chain,url]=networks[job.network];
+export type WatchChange=(wallet:string,network:string,contract:string,checkedAt:string)=>Promise<void>;
+
+// A snapshot lives only for one network in one alarm. Share public observations only.
+async function snapshot(network:Network,contracts:string[]):Promise<Map<string,State>>{
+  const [chain,url]=networks[network];
   const signal=AbortSignal.timeout(15000);
   async function rpc(method:string,params:unknown[]){
     const response=await fetch(url,{method:'POST',signal,redirect:'manual',headers:{'content-type':'application/json'},body:JSON.stringify({id:1,method,params,jsonrpc:'2.0'})});
@@ -71,35 +74,55 @@ async function observe(job:Job):Promise<State>{
   const head=await rpc('eth_getBlockByNumber',['latest',false]);
   if(!/^0x[0-9a-f]{1,16}$/i.test(head?.number)||!/^0x[0-9a-f]{64}$/i.test(head?.hash))throw Error();
   const block=head.number;
-  const code=await rpc('eth_getCode',[job.contract,block]);
-  const kind=classify(code).kind;
-  const bytes=Uint8Array.from((code as string).slice(2).match(/../g)??[],s=>parseInt(s,16));
-  const fields:Record<string,string>={kind,code:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')};
-  if(kind==='runtime'){
-    await Promise.all(Object.entries(slots).map(async([label,key])=>{
-      const value=decodeSlot(await rpc('eth_getStorageAt',[job.contract,key,block]));
-      if(value.status==='unknown')throw Error();
-      fields[label]=value.address??'zero';
-    }));
-    const owner=decodeSlot(await rpc('eth_call',[{to:job.contract,data:'0x8da5cb5b',gas:'0x30d40'},block]).catch(()=>null));
-    if(owner.status!=='unknown')fields.owner=owner.address??'zero';
-  }
+  const result=new Map<string,State>();
+  await Promise.allSettled(contracts.map(async contract=>{
+    const code=await rpc('eth_getCode',[contract,block]);
+    const kind=classify(code).kind;
+    const bytes=Uint8Array.from((code as string).slice(2).match(/../g)??[],s=>parseInt(s,16));
+    const fields:Record<string,string>={kind,code:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')};
+    if(kind==='runtime'){
+      await Promise.all(Object.entries(slots).map(async([label,key])=>{
+        const value=decodeSlot(await rpc('eth_getStorageAt',[contract,key,block]));
+        if(value.status==='unknown')throw Error();
+        fields[label]=value.address??'zero';
+      }));
+      const owner=decodeSlot(await rpc('eth_call',[{to:contract,data:'0x8da5cb5b',gas:'0x30d40'},block]).catch(()=>null));
+      if(owner.status!=='unknown')fields.owner=owner.address??'zero';
+    }
+    result.set(contract,{block,hash:head.hash,fields});
+  }));
   const after=await rpc('eth_getBlockByNumber',[block,false]);
   if(after?.number!==block||after.hash!==head.hash)throw Error();
-  return {block,hash:head.hash,fields};
+  return result;
 }
-export async function runWatches(env:PaymentEnv){
+export async function runWatches(env:PaymentEnv,onChange?:WatchChange):Promise<void>{
   const db=env.PAYMENTS;
   if(!db)return;
   await db.prepare("DELETE FROM commercial_watch WHERE id IN (SELECT id FROM commercial_watch WHERE until<=strftime('%Y-%m-%dT%H:%M:%fZ','now') LIMIT 100)").run();
-  const jobs=await rows<Job>(db.prepare(`SELECT id,network,contract,baseline,changes,due FROM commercial_watch w
-    WHERE due<=unixepoch() AND julianday(until)>julianday('now') AND ${authorized} ORDER BY due,id LIMIT 3`));
-  await Promise.allSettled(jobs.map(async job=>{
-    const lease=Math.floor(Date.now()/1000)+300;
-    const claim=await db.prepare('UPDATE commercial_watch SET due=? WHERE id=? AND due=?').bind(lease,job.id,job.due).run();
-    if(!claim.meta?.changes)return;
+  const live=`julianday(w.until)>julianday('now') AND ${authorized}`;
+  // Claim atomically. Limit distinct RPC targets separately from the number of subscribers.
+  const lease=Math.floor(Date.now()/1000)+300;
+  const leased=await rows<Job>(db.prepare(`UPDATE commercial_watch AS w SET due=?
+    WHERE w.id IN (
+      SELECT w.id FROM commercial_watch w
+      WHERE w.due<=unixepoch() AND ${live} AND (w.network,w.contract) IN (
+        SELECT w.network,w.contract FROM commercial_watch w
+        WHERE w.due<=unixepoch() AND ${live}
+        GROUP BY w.network,w.contract ORDER BY MIN(w.due),MIN(w.id) LIMIT 3
+      ) ORDER BY w.due,w.id LIMIT 100
+    ) AND w.due<=unixepoch() AND ${live}
+    RETURNING id,wallet,network,contract,baseline,changes,due`).bind(lease));
+  if(!leased.length)return;
+  const results=new Map<Network,Map<string,State>>();
+  await Promise.allSettled([...new Set(leased.map(j=>j.network))].map(async network=>{
+    const targets=[...new Set(leased.filter(j=>j.network===network).map(j=>j.contract))];
+    results.set(network,await snapshot(network,targets));
+  }));
+  const now=new Date().toISOString();
+  const updates=leased.map(job=>{
     try{
-      const next=await observe(job);
+      const next=results.get(job.network)?.get(job.contract);
+      if(!next)throw Error();
       const old:State|null=job.baseline?JSON.parse(job.baseline):null;
       if(old&&(BigInt(old.block)>BigInt(next.block)||(old.block===next.block&&old.hash!==next.hash)))throw Error();
       const changes:string[]=[];
@@ -107,12 +130,27 @@ export async function runWatches(env:PaymentEnv){
         if(old.fields[key]!==undefined&&old.fields[key]!==value)changes.push(key+' · '+old.fields[key]+' → '+value);
       }
       if(changes.length&&old?.block===next.block)throw Error();
-      const now=new Date().toISOString();
-      const history=changes.length?JSON.stringify(changes.map(x=>now+' '+x)):job.changes;
-      await db.prepare('UPDATE commercial_watch SET updated=?,baseline=?,changes=?,status=? WHERE id=? AND due=?')
-        .bind(now,JSON.stringify(next),history,changes.length?'changed':next.fields.kind==='runtime'&&!next.fields.owner?'partial':'stable',job.id,lease).run();
+      const status=changes.length?'changed':next.fields.kind==='runtime'&&!next.fields.owner?'partial':'stable';
+      return {id:job.id,status,baseline:JSON.stringify(next),
+        changes:changes.length?JSON.stringify(changes.map(x=>now+' '+x)):null};
     }catch{
-      await db.prepare("UPDATE commercial_watch SET status='unknown',updated=? WHERE id=? AND due=?").bind(new Date().toISOString(),job.id,lease).run();
+      // Keep the last good snapshot and change history if an RPC read failed.
+      return {id:job.id,status:'unknown',baseline:null,changes:null};
     }
-  }));
+  });
+  // Bound D1 calls and payload sizes. Revalidate the grant and lease after RPC reads.
+  const changed=new Set<string>();
+  for(let start=0;start<updates.length;start+=10){
+    const batch=updates.slice(start,start+10);
+    const saved=await rows<{id:string;status:string}>(db.prepare(`UPDATE commercial_watch AS w
+      SET updated=?, status=json_extract(j.value,'$.status'),
+          baseline=COALESCE(json_extract(j.value,'$.baseline'),w.baseline),
+          changes=COALESCE(json_extract(j.value,'$.changes'),w.changes)
+      FROM json_each(?) AS j
+      WHERE w.id=json_extract(j.value,'$.id') AND w.due=? AND ${live}
+      RETURNING id,status`).bind(now,JSON.stringify(batch),lease));
+    for(const row of saved)if(row.status==='changed')changed.add(row.id);
+  }
+  if(onChange)await Promise.allSettled(leased.filter(j=>changed.has(j.id)).map(async j=>
+    onChange(j.wallet,j.network,j.contract,now)));
 }

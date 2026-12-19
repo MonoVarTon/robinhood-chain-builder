@@ -26,6 +26,8 @@ def intercept(route):
     body=req.post_data_json if req.post_data else {}
     if path=="/api/wallet-connect-config":return reply(projectId="demo")
     if path=="/safety/check":return reply(network="mainnet",address=contract,block="50",hash=hash_,kind="runtime",chainId=4663,checks=[],rules=4,explorer=origin)
+    if state.get("fail")==path:
+        return route.fulfill(status=503,json={"error":"Temporary sync outage"})
     if path=="/api/status":return reply(payments="enabled-with-manual-refund-review")
     if path=="/api/holder/challenge":return reply(wallet=wallet,message="Origin: "+origin+"\nWallet: "+wallet+"\nNonce: fixture",challengeId="id",chainId=4663)
     if path=="/api/holder/verify":return reply(wallet=wallet,verified=True,proofToken="f"*64,proofExpiresAt="2099-01-01",balance="760000",benefits=dict(tier="holder",discountedReportUsdCents=state.get("price",340),historyAvailable=state.get("history",True)))
@@ -38,6 +40,7 @@ def intercept(route):
     if path=="/api/commerce/unlock":
         if not state["paid"]:assert body.get("use")=="trial" and not state["trial"]
         state["trial"]=True
+        state["fail"]=state.pop("after_unlock",None)
         return reply(scanId=body["scanId"],report={},markdown="Private report "+body["scanId"])
     if path=="/api/invoices":
         state["quotes"]=state.get("quotes",0)+1
@@ -57,12 +60,16 @@ with sync_playwright() as pw:
         p.set_default_timeout(5000)
         p.route("**/*",intercept)
         p.add_init_script("""window.sent=[];window.ethereum={on:(key,f)=>window[key]=f,request:async({method,params})=>{
-        if(method==='eth_sendTransaction'){sent.push(params[0]);return '0x'+'d'.repeat(64)}
+        if(method==='eth_sendTransaction'){
+            if(window.reject){const code=window.reject;window.reject=null;throw Object.assign(new Error('fixture'),{code})}
+            sent.push(params[0]);return '0x'+'d'.repeat(64)}
         if(method==='eth_chainId')return '0x1237';
-        if(method==='personal_sign')return 'signature';
+        if(method==='personal_sign'){if(window.switchNow)window.accountsChanged();return 'signature'}
         return ['0x'+'a'.repeat(40)]}}""")
         p.goto(origin+"/safety/")
         p.evaluate('''() => {window.RobinhoodWalletConnect={createProvider:async()=>({on(k,f){this.listener=f},async connect(){await this.listener('wc:fixture');return new Promise(()=>{})}}),toDataURL:async()=> 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='}}''')
+        p.click('a[href="#recovery"]')
+        expect(p.locator('#recovery')).to_have_attribute('open','')
         p.click('#connect')
         expect(p.locator('#pair')).to_be_visible()
         expect(p.locator('#qr')).to_be_visible()
@@ -70,6 +77,11 @@ with sync_playwright() as pw:
         p.keyboard.press('Escape')
         expect(p.locator('#pair')).to_be_hidden()
         p.wait_for_function("!document.getElementById('qr').hasAttribute('src')")
+        p.evaluate("window.switchNow=true")
+        p.click("#injected")
+        expect(p.locator("#feedback")).to_contain_text("Wallet changed")
+        expect(p.locator("#benefits")).to_be_empty()
+        p.evaluate("window.switchNow=false")
         p.clock.install()
         p.click('#connect')
         expect(p.locator('#qr')).to_be_visible()
@@ -82,6 +94,8 @@ with sync_playwright() as pw:
         expect(p.locator("#planScan")).to_contain_text("30-day pass")
         p.fill("#address",contract)
         p.click("#go")
+        expect(p.locator('#injected')).to_be_focused()
+        expect(p.locator('#feedback')).not_to_contain_text('Working')
         p.click("#injected")
         expect(p.locator("#benefits")).to_contain_text("$3.40")
         expect(p.locator("#order")).to_contain_text("Quote 30 days")
@@ -101,7 +115,10 @@ with sync_playwright() as pw:
         expect(p.locator('#profile')).to_be_visible()
         expect(p.locator('#qr')).to_be_hidden()
         p.click('#pairclose')
+        state["after_unlock"]="/api/commerce/watch"
         p.get_by_text("Use my free PRO report").click()
+        expect(p.locator("#feedback")).to_contain_text("Account sync delayed")
+        state["fail"]=None
         expect(p.locator("#content")).to_contain_text("Private report 1")
         p.click('[data-plan="trial"]')
         expect(p.locator("#order")).to_contain_text("already used")
@@ -110,8 +127,18 @@ with sync_playwright() as pw:
         p.select_option("#order select","USDG")
         p.get_by_text("Quote single",exact=False).click()
         expect(p.locator("#order")).to_contain_text("3.400001")
+        expect(p.locator("#order")).to_contain_text("Block 50")
         assert p.evaluate("sent.length===0 && document.documentElement.scrollWidth<=innerWidth")
-        p.get_by_text("Confirm transfer in wallet").click()
+        pay=p.get_by_text("Confirm transfer in wallet")
+        p.evaluate("window.reject=4001")
+        pay.click()
+        expect(p.locator("#feedback")).to_contain_text("Cancelled in wallet")
+        expect(pay).to_be_enabled()
+        assert p.evaluate("sent.length===0") and state["quotes"]==1
+        state["after_unlock"]="/api/status"
+        pay.click()
+        expect(p.locator("#feedback")).to_contain_text("Account sync delayed")
+        state["fail"]=None
         expect(p.locator("#content")).to_contain_text("Private report 2")
         tx=p.evaluate("sent")
         assert len(tx)==1 and tx[0]["to"]==usdg and tx[0]["data"]=="0xa9059cbb"+merchant[2:].zfill(64)+format(3400001,'064x')
@@ -139,6 +166,30 @@ with sync_playwright() as pw:
         p.evaluate("window.accountsChanged()")
         expect(p.locator("#order")).to_be_empty()
         assert state["quotes"]==1 and len(p.evaluate("sent"))==1
+        state["price"]=220
+        state["history"]=True
+        p.click('#injected')
+        expect(p.locator('#benefits')).to_contain_text('$2.20')
+        state["price"]=270
+        p.click('#recheck')
+        expect(p.locator('#benefits')).to_contain_text('$2.70')
+        p.click('#connect')
+        p.click('#another')
+        expect(p.locator('#qr')).to_be_visible()
+        p.click('#pairclose')
+        # A rejected transport is not a wallet refusal. Never expose a second send.
+        state.update(price=340,credits=0,trial=True,paid=False)
+        p.evaluate('localStorage.clear()')
+        p.click('#injected')
+        expect(p.locator('#benefits')).to_contain_text('$3.40')
+        p.click('[data-plan="single"]')
+        p.select_option('#order select','USDG')
+        p.get_by_text('Quote single',exact=False).click()
+        p.evaluate("window.reject=-32000")
+        pay.click()
+        expect(p.locator('#feedback')).to_contain_text('Transfer status unknown')
+        expect(pay).to_be_hidden()
+        assert len(p.evaluate('sent'))==1
         p.close()
     browser.close()
 print("Two widths, signed tier, trial, correct quote, explicit click, fixture only, private report and logout passed")

@@ -25,6 +25,14 @@ export class WatchClock {
 const wake=env=>env.WATCH_CLOCK.get(env.WATCH_CLOCK.idFromName('monitor')).fetch('https://clock.internal/start');
 export default {
   async fetch(req,env,ctx){
+    const res=await route(req,env,ctx);
+    if(new URL(req.url).hostname!=='scan.369aether.net')return res;
+    const secured=new Response(res.body,res);
+    secured.headers.set('Strict-Transport-Security','max-age=86400');
+    return secured;
+  }
+};
+async function route(req,env,ctx){
     const url=new URL(req.url), p=url.pathname;
     if(env.COMMERCIAL_SANDBOX==='true'){
       if(p==='/api/test-clock'&&req.method==='POST')return wake(env);
@@ -61,4 +69,3 @@ export default {
     }
     return response;
   }
-};

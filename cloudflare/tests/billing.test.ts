@@ -74,6 +74,7 @@ test('30 day pass, recovery, capacity and revocation',async t=>{
  assert.equal(account.subscriptionRemaining,98);
  assert.equal(account.trialAvailable,true);
  assert.equal(account.reports.length,2);
+ assert.ok(account.reports.every((r:{snapshotBlock:string})=>r.snapshotBlock==='1'));
  assert.equal((await monitorGrants(env,req('account'))).length,2);
  db.exec("UPDATE invoices SET status='reorged'");
  assert.equal((await unlock()).status,402);

@@ -31,7 +31,7 @@
 <p>Single reports only. The lower qualifying balance across two checks 6,000 blocks apart determines your tier. No tokens are transferred for a discount. Check the current price and liquidity before deciding. Holding is optional.</p>
 <a id="holderLink" rel="noopener noreferrer" target="_blank" href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Explore our token on Pons ↗</a></details>
 <div id="account"><p hidden id="choice" role="status"></p><small>MY ACCOUNT / ROBINHOOD CHAIN</small><h3 id="identity">Connect to check your tier</h3>
-<p>Browser wallet uses your extension. WalletConnect opens a QR code. Sign a short-lived message to prove wallet ownership. This costs no gas. Never share keys. A purchase always requires a separate confirmation. <a href="/privacy">Privacy</a></p>
+<p>Browser wallet uses your extension. WalletConnect shows a QR code or resumes your paired wallet. Sign a short-lived message to prove wallet ownership. This costs no gas. Never share keys. A purchase always requires a separate confirmation. <a href="/privacy">Privacy</a></p>
 <div class="tools"><button id="injected">Browser wallet</button><button id="wc">WalletConnect</button><button hidden id="logout">Sign out</button></div>
 <dialog id="pair" aria-labelledby="pairtitle">
 <button type="button" id="pairclose" aria-label="Close wallet dialog">×</button>
@@ -42,11 +42,12 @@
 <p id="pairmsg" role="status"></p>
 <button id="continue" hidden>Review sign-in message</button><button id="retry" hidden>Get a new code</button>
 <button id="browser" type="button">Use browser wallet</button>
+<button id="another" type="button" hidden>Disconnect &amp; connect another wallet</button>
 <button id="profile" hidden>View my reports</button>
 <p class="hint">Keep the QR private. A login signature costs no gas. Payment always needs a separate confirmation.</p>
 </dialog>
-<p>Start with a free contract scan. Prepare PRO saves a private preview. Next, choose a trial, pass credit or quote. Refresh account updates purchases and monitoring. Sign out hides private reports on this device.</p><p id="benefits"></p><p id="feedback" role="status"></p>
-<div class="tools"><button id="prepare">Prepare PRO report</button><button id="reload" hidden>Refresh account</button></div>
+<p>Start with a free contract scan. Prepare PRO saves a private preview. Next, choose a trial, pass credit or quote. Refresh account updates purchases and monitoring. Recheck 369 signs you in again to update your balance and discount. Sign out hides private reports on this device.</p><p id="benefits"></p><p id="feedback" role="status"></p>
+<div class="tools"><button id="prepare">Prepare PRO report</button><button id="reload" hidden>Refresh account</button><button hidden id="recheck">Recheck 369 · sign again</button></div>
 <div id="order"></div><div id="checkout"></div>
 <section id="library" hidden><h3>Reports &amp; purchases</h3><div id="history"></div><div id="payments"></div><h3>Server monitoring</h3>
 <p>Checks run in the background, normally every five minutes. Refresh your account to see changes to code, proxy slots and reported ownership. No external alerts. Delivery can be delayed. Slot limits apply per purchase. Browser comparison below is always free.</p><div id="watches"></div></section>

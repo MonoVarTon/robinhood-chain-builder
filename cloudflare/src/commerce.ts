@@ -28,15 +28,15 @@ async function month(db:D1Database,wallet:string){
      WHERE i.benefit_wallet=? AND i.product='pro-month' AND ${paid} AND julianday(t.started_at,'+30 days')>julianday('now')
      ORDER BY t.started_at DESC LIMIT 1`).bind(wallet).first<Plan>();
 }
-type Entry={scanId:string;network:'mainnet'|'testnet';contract:string;createdAt:string;grantRef:string|null;product:string|null;price:number;started:string|null};
-function describe({scanId,contract,network,createdAt,grantRef,product,price,started}:Entry){
+type Entry={scanId:string;snapshotBlock:string;network:'mainnet'|'testnet';contract:string;createdAt:string;grantRef:string|null;product:string|null;price:number;started:string|null};
+function describe({scanId,snapshotBlock,contract,network,createdAt,grantRef,product,price,started}:Entry){
   const access=started?(product==='pro-month'?'month':'single'):grantRef==='trial'?'trial':null;
   const days=access==='month'?30:(price===470||price===499)?1:7;
   const monitorSlots=!started?0:access==='month'||(price===220||price===199)?10:(price===270||price===249)?5:1;
-  return {scanId,contract,network,createdAt,access,monitorSlots,
+  return {scanId,snapshotBlock,contract,network,createdAt,access,monitorSlots,
     monitorUntil:started?new Date(Date.parse(started)+days*day).toISOString():null};
 }
-const history=`SELECT c.scan_id scanId,r.network,r.contract,c.created_at createdAt,c.grant_ref grantRef,
+const history=`SELECT c.scan_id scanId,r.snapshot_block snapshotBlock,r.network,r.contract,c.created_at createdAt,c.grant_ref grantRef,
   i.product,i.quoted_usd_cents price,t.started_at started FROM commercial_scans c JOIN reports r USING(scan_id)
   LEFT JOIN invoices i ON i.invoice_id=(
     SELECT i.invoice_id FROM invoices i JOIN commercial_terms tm USING(invoice_id)
