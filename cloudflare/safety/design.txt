@@ -56,3 +56,25 @@ header nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
 .plans article:nth-child(3) button{background:#c8f49a;color:#103a40}
 #choice,#planScan{background:#e4f1ef;color:#103a40;padding:12px;border-radius:9px;font-weight:700}
 #whitepaper,#order,#account,#scan{scroll-margin-top:20px}
+
+body:has(#purchase[open]){overflow:hidden}
+#purchase{position:fixed;inset:0;margin:auto;background:#fff;color:#112e34;width:min(540px,95vw);max-height:94dvh;padding:0 clamp(16px,4vw,28px) 22px;border:1px solid #bccfcc;border-radius:20px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;box-shadow:0 24px 80px #04232452}
+#purchase::backdrop{background:#092d36bc;backdrop-filter:blur(4px)}
+.buyTop{position:sticky;top:0;z-index:1;background:white;padding:10px 0;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dbe7e3}
+#purchase #buyClose{width:40px;height:40px;background:#edf4f2;color:#103a40;font-size:24px;padding:0;margin:0;border:0}
+#purchase h2{font-size:clamp(24px,5vw,32px);margin:14px 0}
+#purchase p,#purchase label{font-size:15px;line-height:1.4;margin:8px 0 12px}
+#purchase form{width:100%;padding:0;background:none;border:0}
+#purchase select,#purchase input,#purchase button{margin:5px 0 10px;width:100%;min-width:0;font-size:16px}
+#purchase #buyTarget{background:#eef5f2;padding:10px 14px;border-radius:12px;margin:4px 0 14px}
+#purchase #buySummary{font:14px/1.5 monospace;margin:0}
+#purchase #changeTarget{width:auto;background:none;border:0;color:#075761;text-decoration:underline;padding:0;margin:6px 0 0;font-size:14px}
+#purchase #buyMobile,#purchase #buyBrowser:not(:first-of-type){background:white;color:#075761;border:1px solid #075761}
+#purchase #feedback:empty,#purchase #included:empty{display:none}
+#purchase #order:not(:empty),#purchase #checkout:not(:empty){padding:14px;margin:10px 0}
+#purchase #order h3{font-size:20px}
+#purchase button:disabled{cursor:not-allowed;opacity:.65}
+#purchase #feedback{scroll-margin-top:70px}
+#purchase details{margin:10px 0}
+
+#purchase button.alternative{background:white;border:1px solid #075761;color:#075761}

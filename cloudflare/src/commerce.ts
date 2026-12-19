@@ -68,7 +68,8 @@ export async function commerce(request:Request,env:PaymentEnv):Promise<Response>
       db.prepare("SELECT scan_id FROM commercial_scans WHERE wallet=? AND grant_ref='trial'").bind(wallet).first<{scan_id:string}>(),
       month(db,wallet),
       list(db,`SELECT invoice_id invoiceId,scan_id scanId,asset,status,created_at createdAt,expires_at expiresAt,
-        quoted_usd_cents priceUsdCents,substr(product,5) plan,fulfillment_status fulfillmentStatus FROM invoices
+        quoted_usd_cents priceUsdCents,substr(product,5) plan,fulfillment_status fulfillmentStatus,
+        (SELECT s.status FROM commercial_support s WHERE s.invoice_id=invoices.invoice_id) supportStatus FROM invoices
         WHERE benefit_wallet=? AND product IN ('pro-single','pro-month') ORDER BY created_at DESC,invoice_id DESC LIMIT 101 OFFSET ?`,wallet,page*100),
       list<Entry>(db,history+' ORDER BY c.created_at DESC,c.scan_id DESC LIMIT 101 OFFSET ?',wallet,page*100)
     ]);

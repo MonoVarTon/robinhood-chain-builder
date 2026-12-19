@@ -133,6 +133,10 @@ test('account pages retain older invoices and scans even with identical timestam
    if(n===99)assert.equal((await page(0)).hasMore,false);
  }
  const a=await page(0),b=await page(1);
+ assert.equal(a.invoices[0].supportStatus,null);
+ assert.equal((await commerce(req('support',{invoiceId:a.invoices[0].invoiceId}),env)).status,200);
+ assert.equal((await page(0)).invoices[0].supportStatus,'open');
+ assert.equal((await page(0)).invoices[1].supportStatus,null);
  assert.equal(a.page,0);assert.equal(a.hasMore,true);
  assert.equal(b.page,1);assert.equal(b.hasMore,false);
  for(const table of ['reports','invoices']){

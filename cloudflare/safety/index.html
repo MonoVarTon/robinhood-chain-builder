@@ -13,26 +13,47 @@
 <button id="demo" type="button">Check live ETH / 369 liquidity</button>
 <div id="notice" role="status"></div>
 <a href="/sample-report/369">See the 369 sample report</a></form></section>
-<section id="out" hidden tabindex="-1" aria-labelledby="heading"><small id="tag"></small><h2 id="heading"></h2><p id="summary"></p><div id="cards"></div><div id="liquidity" hidden></div><a href="#account" id="upgrade">Open PRO for this snapshot ↓</a><div id="facts"></div>
+<section id="out" hidden tabindex="-1" aria-labelledby="heading"><small id="tag"></small><h2 id="heading"></h2><p id="summary"></p><div id="cards"></div><div id="liquidity" hidden></div><a href="#pricing" id="upgrade">Choose a PRO report for this address →</a><div id="facts"></div>
 <p id="limits">This snapshot cannot establish ownership, token sellability, liquidity or the safety of a transaction. Custom proxy logic can go undetected.</p>
 <a id="explorer" target="_blank" rel="noopener noreferrer">View address in explorer ↗</a>
 <details><summary>What was unclear?</summary><p>Send only the field name and what you expected. Never send keys, wallet details or private links.</p><a href="mailto:hello@369aether.net?subject=369%20Scan%20feedback">Write feedback</a></details></section>
 <section id="pricing" class="commercial">
-<small>369 SCAN / PRO</small><h2>Go beyond the snapshot.</h2>
+<small>369 SCAN / PRO</small><h2>Choose your PRO report</h2>
 <p>See bytecode patterns, transfer evidence, a limited holder history and detailed findings at the same block. Export the evidence or print to PDF. Automated checks can miss risks.</p>
 <div class="plans"><article><b>First report</b><h3>Free</h3>Once per signed wallet. No payment. Your public checks stay free.<button type="button" data-plan="trial" aria-pressed="false">Start free →</button></article>
-<article><b>Single report</b><h3>$4.70</h3>One PRO report. Monitor one address for 24 hours from payment. Keep the report afterwards.<button type="button" data-plan="single" aria-pressed="false">Single checkout →</button></article>
-<article><b>369 Holder</b><h3>From $2.20</h3>One PRO report plus seven days of monitoring for 1, 5 or 10 addresses. See your balance tier below.<button type="button" data-plan="holder" aria-pressed="false">Holder checkout →</button></article>
-<article><b>30-day pass</b><h3>$19.70</h3>Up to 100 PRO reports and 10 monitored addresses for 30 days. No automatic renewal.<button type="button" data-plan="month" aria-pressed="false">Pass checkout →</button></article></div>
+<article><b>Single report</b><h3>$4.70</h3>One PRO report. Monitor one address for 24 hours from payment. Keep the report afterwards.<button type="button" data-plan="single" aria-pressed="false">Buy report · $4.70 →</button></article>
+<article><b>369 Holder</b><h3>From $2.20</h3>One PRO report plus seven days of monitoring for 1, 5 or 10 addresses. See your balance tier below.<button type="button" data-plan="holder" aria-pressed="false">Check price &amp; buy →</button></article>
+<article><b>30-day pass</b><h3>$19.70</h3>Up to 100 PRO reports and 10 monitored addresses for 30 days. No automatic renewal.<button type="button" data-plan="month" aria-pressed="false">Buy pass · $19.70 →</button></article></div>
 <details open id="holderTiers"><summary>What does holding 369 change?</summary>
 <table class="tiers"><thead><tr><th>Minimum 369</th><th>One PRO</th><th>Addresses · 7 days</th></tr></thead>
 <tbody><tr><td>760,000</td><td>$3.40</td><td>1</td></tr><tr><td>2,500,000</td><td>$2.70</td><td>5</td></tr><tr><td>7,600,000</td><td>$2.20</td><td>10</td></tr></tbody></table>
 <p>One slot tracks one public address at a time. After payment, open My reports, enter an address on the report network and choose Monitor. Removing it frees the slot until the original expiry.</p>
 <p>Single reports only. The lower qualifying balance across two checks 6,000 blocks apart determines your tier. No tokens are transferred for a discount. Check the current price and liquidity before deciding. Holding is optional.</p>
 <a id="holderLink" rel="noopener noreferrer" target="_blank" href="https://ponsfamily.com/launchpad/0xde4a70d9c0d0623cf8784e671e2c8e756508d211">Explore our token on Pons ↗</a></details>
-<div id="account"><p hidden id="choice" role="status"></p><small>MY ACCOUNT / ROBINHOOD CHAIN</small><h3 id="identity">Connect to check your tier</h3>
+<dialog id="purchase" aria-labelledby="buyTitle">
+<div class="buyTop"><small id="phase">369 SCAN · CHECKOUT</small><button type="button" id="buyClose" aria-label="Close checkout">×</button></div>
+<h2 id="buyTitle">Choose a report</h2>
+<div id="buyOptions">
+<label for="buyPlan">Plan</label>
+<select id="buyPlan"><option value="">Choose a plan</option><option value="trial">First report · Free</option><option value="single">Single report · $4.70</option><option value="holder">369 Holder · From $2.20</option><option value="month">30-day pass · $19.70</option></select>
+<p id="included"></p>
+<div id="currencyBox" hidden><label for="buyAsset">Pay with · Robinhood Chain mainnet</label>
+<select id="buyAsset"><option value="" disabled selected>Choose USDG or ETH</option><option>USDG</option><option>ETH</option></select></div>
+<form id="buyScan" hidden>
+<label for="buyAddress">Contract to check</label><input id="buyAddress" spellcheck="false" autocomplete="off" placeholder="0x…" required>
+<label for="buyNetwork">Report network</label><select id="buyNetwork"><option value="mainnet">Robinhood Chain · Mainnet</option><option value="testnet">Robinhood Chain · Testnet</option></select>
+<button id="buyCheck">Check contract &amp; continue</button></form>
+<div id="buyTarget" hidden><p id="buySummary"></p><button id="changeTarget">Change contract</button></div>
+<div id="buyAuth" hidden><h3>Sign in to continue</h3><p>Your signature links the report to your wallet and checks your price. It costs no gas and cannot send a payment.</p>
+<button id="buyBrowser">Sign in with browser wallet</button><button id="buyMobile">WalletConnect · Show QR code</button></div>
+<button id="resume" hidden>Retry report preparation</button>
+</div>
+<div id="buyStatus"></div><div id="buyBody"></div>
+<button id="backToPurchases" hidden>Open purchases &amp; recover payment</button>
+</dialog>
+<div id="account"><p hidden id="choice" role="status"></p><small>MY ACCOUNT / ROBINHOOD CHAIN</small><h3 id="identity">Sign in to view reports and payments</h3>
 <p>Browser wallet uses your extension. WalletConnect shows a QR code or resumes your paired wallet. Sign a short-lived message to prove wallet ownership. This costs no gas. Never share keys. A purchase always requires a separate confirmation. <a href="/privacy">Privacy</a></p>
-<div class="tools"><button id="injected">Browser wallet</button><button id="wc">WalletConnect</button><button hidden id="logout">Sign out</button></div>
+<div class="tools"><button id="injected">Sign in with browser wallet</button><button id="wc">WalletConnect · Show QR code</button><button hidden id="logout">Sign out</button></div>
 <dialog id="pair" aria-labelledby="pairtitle">
 <button type="button" id="pairclose" aria-label="Close wallet dialog">×</button>
 <small>369 SCAN · ROBINHOOD CHAIN</small>
@@ -46,9 +67,9 @@
 <button id="profile" hidden>View my reports</button>
 <p class="hint">Keep the QR private. A login signature costs no gas. Payment always needs a separate confirmation.</p>
 </dialog>
-<p>Start with a free contract scan. Prepare PRO saves a private preview. Next, choose a trial, pass credit or quote. Refresh account updates purchases and monitoring. Recheck 369 signs you in again to update your balance and discount. Sign out hides private reports on this device.</p><p id="benefits"></p><p id="feedback" role="status"></p>
-<div class="tools"><button id="prepare">Prepare PRO report</button><button id="reload" hidden>Refresh account</button><button hidden id="recheck">Recheck 369 · sign again</button></div>
-<div id="order"></div><div id="checkout"></div>
+<p id="accountHelp">Choose your wallet to open saved reports, check your 369 discount or recover a payment. Signing in is free.</p><p id="benefits"></p><div id="accountStatus"><p id="feedback" role="status"></p></div>
+<div class="tools"><button id="resumeInvoice" hidden>Resume existing payment</button><button id="prepare">Choose a plan &amp; open checkout</button><button id="reload" hidden>Refresh account</button><button hidden id="recheck">Recheck 369 · sign again</button></div>
+<div id="accountBody"><div id="order"></div><div id="checkout"></div></div>
 <section id="library" hidden><h3>Reports &amp; purchases</h3><div id="history"></div><div id="payments"></div><h3>Server monitoring</h3>
 <p>Checks run in the background, normally every five minutes. Refresh your account to see changes to code, proxy slots and reported ownership. No external alerts. Delivery can be delayed. Slot limits apply per purchase. Browser comparison below is always free.</p><div id="watches"></div></section>
 <details id="recovery"><summary>Recover a previous payment</summary><p>Sign in with the paying account to retrieve a new order. For a legacy purchase on this browser, use its saved receipt. If unavailable, contact support. Never pay again to recover a report.</p><button id="legacy">Use saved legacy receipt</button></details></div>

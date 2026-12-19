@@ -39,7 +39,7 @@ function render(r,sample=false){
   showDepth(r);
   displayControls(r);
   $('out').hidden=false;
-  if(!watching)$('out').focus();
+  if(!watching&&!$('purchase').open)$('out').focus();
   current=sample?null:r;
   $('watch').hidden=sample;
   if(current)compare();
@@ -142,7 +142,7 @@ function compare(){
  }
  $('diff').textContent=['Blocks '+prev.block+' → '+r.block,changes.length?changes.join('\n'):'No change in comparable fields.',unknown.length?'Unresolved: '+unknown.join(', '):''].join('\n');
 }
-$('save').onclick=()=>{if(!current)return;try{const {network,address,rules,block,hash}=current;localStorage.setItem(storageKey,JSON.stringify({network,address:address.toLowerCase(),rules,block,hash,fields:values(current)}));compare();count('baseline')}catch{$('diff').textContent='Saving unavailable in this browser.'}};
+$('save').onclick=()=>{if(!current){$('diff').textContent='Scan an address successfully before saving a baseline.';return}try{const {network,address,rules,block,hash}=current;localStorage.setItem(storageKey,JSON.stringify({network,address:address.toLowerCase(),rules,block,hash,fields:values(current)}));compare();count('baseline')}catch{$('diff').textContent='Saving unavailable in this browser.'}};
 $('clear').onclick=()=>{stop();try{localStorage.removeItem(storageKey);compare()}catch{$('diff').textContent='Clear this site’s storage in browser settings.'}};
 $('monitor').onclick=()=>{
  if(watching){stop();return}
@@ -178,5 +178,5 @@ $('scan').addEventListener('submit',async event=>{
     if(result.network!==network||result.address!==address)throw Error();
     $('notice').textContent='';render(result);if(!watching)$('scan').dispatchEvent(new Event('scanready'));if(!watching){count(result.checks.some(c=>c.status==='unknown')?'partial':'ok');if(++scans===2)count('second')}
   }catch{stop();$('watch').hidden=false;$('diff').textContent='Scan unavailable. You can delete your saved baseline.';count('error');$('notice').textContent='No verified result. Check your connection and retry.'}
-  finally{controls.forEach(c=>c.disabled=false)}
+  finally{controls.forEach(c=>c.disabled=false);$('scan').dispatchEvent(new Event('scanfinished'))}
 });
