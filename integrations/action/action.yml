@@ -1,0 +1,31 @@
+name: 369 Scan release check
+description: Compare the runtime and three proxy slots with a saved Robinhood Chain snapshot
+inputs:
+  address:
+    description: Public address (0x and 40 hex digits)
+    required: true
+  network:
+    description: mainnet or testnet
+    default: mainnet
+  baseline:
+    description: Relative path to a previously reviewed v1 JSON response in the checkout
+    default: ''
+  policy:
+    description: report, change or strict (changes plus unknown and missing baseline)
+    default: report
+outputs:
+  status:
+    description: observed, unchanged, changed or unknown
+    value: ${{ steps.scan.outputs.status }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        SCAN_ADDRESS: ${{ inputs.address }}
+        SCAN_NETWORK: ${{ inputs.network }}
+        SCAN_BASELINE: ${{ inputs.baseline }}
+        SCAN_POLICY: ${{ inputs.policy }}
+        COMPONENT: ${{ github.action_path }}
+      run: node "$COMPONENT/check.mjs"
